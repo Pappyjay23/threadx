@@ -60,7 +60,7 @@ const FloatingSidebar = ({ activeTab, setActiveTab }: FloatingSidebarProps) => {
 	];
 
 	return (
-		<div className='lg:h-svh lg:w-20 z-30 flex lg:flex-col items-center justify-center px-4 py-2 lg:px-8'>
+		<div className='lg:h-full lg:w-20 z-30 flex lg:flex-col items-center justify-center px-4 py-2 lg:px-8'>
 			<div className='bg-muted/50 rounded-[100px] p-1 border border-primary/10'>
 				<div className='bg-muted/70 rounded-[100px] p-1 flex flex-row lg:flex-col items-center gap-2'>
 					<button

@@ -1,9 +1,14 @@
 import LazyImage from "@/components/chat/LazyImage";
+import ServerStatusNote from "@/components/shared/ServerStatusNote";
 import Button from "@/components/ui/Button";
+import useDemoLogin from "@/hooks/useDemoLogin";
+import { FiPlay } from "react-icons/fi";
+import { LuLoader } from "react-icons/lu";
 import { Link } from "react-router-dom";
 
-
 const LandingPage = () => {
+	const { startDemo, isStarting, label: demoLabel } = useDemoLogin();
+
 	return (
 		<div className='relative min-h-svh bg-[#060415] text-white flex items-center overflow-hidden selection:bg-[#7556d3]/30'>
 			{/* Ambient Premium Glow Layer */}
@@ -38,12 +43,18 @@ const LandingPage = () => {
 							noise-free threads.
 						</p>
 
-						<div className='pt-4 flex flex-col sm:flex-row items-center gap-4 w-full sm:w-auto'>
-							<Link to='/signup' className='w-full sm:w-auto'>
-								<Button className='w-full sm:w-fit px-8! py-3 shadow-lg shadow-[#7556d3]/20'>
-									Start Messaging
-								</Button>
-							</Link>
+						<div className='pt-4 flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto'>
+							<Button
+								onClick={startDemo}
+								disabled={isStarting}
+								className='w-full sm:w-fit px-8! py-3 shadow-lg shadow-[#7556d3]/20 flex items-center justify-center gap-2'>
+								{isStarting ? (
+									<LuLoader className='animate-spin text-sm' />
+								) : (
+									<FiPlay className='text-[11px]' />
+								)}
+								{demoLabel}
+							</Button>
 							<Link to='/login' className='w-full sm:w-auto'>
 								<Button
 									btnStyle='outlined'
@@ -52,6 +63,18 @@ const LandingPage = () => {
 								</Button>
 							</Link>
 						</div>
+
+						<p className='text-[11px] text-zinc-500 -mt-2'>
+							One click into a pre-seeded workspace — no sign-up needed. Or{" "}
+							<Link
+								to='/signup'
+								className='text-[#a286f7] hover:text-[#7556d3] underline-offset-2 hover:underline transition-colors'>
+								create an account
+							</Link>
+							.
+						</p>
+
+						<ServerStatusNote className='w-full max-w-md' />
 					</div>
 
 					<div className='lg:col-span-7 flex justify-center lg:justify-end w-full relative group'>

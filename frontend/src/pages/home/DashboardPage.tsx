@@ -1,4 +1,5 @@
 import ContactList from "@/components/chat/ContactList";
+import DemoBanner from "@/components/shared/DemoBanner";
 import useChatStore from "@/store/useChatStore";
 import type { ActiveTab } from "@/types/chat";
 import { isMobile } from "@/utils/helpers";
@@ -38,13 +39,16 @@ const DashboardPage = () => {
 	};
 
 	return (
-		<div className='flex flex-col lg:flex-row h-svh max-h-dvh max-w-300 mx-auto bg-background text-foreground antialiased overflow-hidden'>
-			<FloatingSidebar
-				activeTab={activeTab}
-				setActiveTab={handleNavTabChange}
-			/>
+		<div className='flex h-svh max-h-dvh flex-col bg-background text-foreground antialiased overflow-hidden'>
+			<DemoBanner />
 
-			<main className='flex-1 min-h-0 md:py-6 px-2 pb-2 flex relative'>
+			<div className='flex flex-1 min-h-0 flex-col lg:flex-row max-w-300 w-full mx-auto overflow-hidden'>
+				<FloatingSidebar
+					activeTab={activeTab}
+					setActiveTab={handleNavTabChange}
+				/>
+
+				<main className='flex-1 min-h-0 md:py-6 px-2 pb-2 flex relative'>
 				<div className='flex gap-5 lg:gap-10 flex-1 min-h-0 w-full relative'>
 					{/* ── Left column: lists / profile ── */}
 
@@ -96,7 +100,8 @@ const DashboardPage = () => {
 						/>
 					</div>
 				</div>
-			</main>
+				</main>
+			</div>
 		</div>
 	);
 };

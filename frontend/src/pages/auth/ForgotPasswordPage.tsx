@@ -1,17 +1,20 @@
 import { authApi } from "@/api/auth";
 import LazyImage from "@/components/chat/LazyImage";
+import ServerStatusNote from "@/components/shared/ServerStatusNote";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import {
 	forgotPasswordSchema,
 	type ForgotPasswordFormData,
 } from "@/schemas/authSchema";
+import { useServerStatus, waitForServer } from "@/store/useServerStatus";
 import type { ErrorResponse } from "@/types/auth";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 const ForgotPasswordPage: React.FC = () => {
+	const apiStatus = useServerStatus((state) => state.status);
 	const [formData, setFormData] = useState<ForgotPasswordFormData>({
 		email: "",
 	});
@@ -59,6 +62,13 @@ const ForgotPasswordPage: React.FC = () => {
 
 		try {
 			setLoading(true);
+			const ready = await waitForServer();
+			if (!ready) {
+				toast.error(
+					"The demo server didn't wake up in time. Please try again.",
+				);
+				return;
+			}
 			await authApi.forgotPassword(formData.email);
 			toast.success(
 				"If an account exists for this email, a reset link has been sent.",
@@ -106,6 +116,8 @@ const ForgotPasswordPage: React.FC = () => {
 					link to reset your password.
 				</p>
 
+				<ServerStatusNote className='mb-5' />
+
 				<form onSubmit={handleSubmit} className='space-y-5'>
 					<div className='space-y-1.5'>
 						<label
@@ -127,7 +139,11 @@ const ForgotPasswordPage: React.FC = () => {
 					</div>
 
 					<Button type='submit' disabled={loading} className='w-full'>
-						{loading ? "Sending reset email..." : "Send reset link"}
+						{loading
+							? apiStatus === "ready"
+								? "Sending reset email..."
+								: "Waking server..."
+							: "Send reset link"}
 					</Button>
 				</form>
 			</div>

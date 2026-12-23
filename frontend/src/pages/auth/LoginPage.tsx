@@ -1,16 +1,23 @@
+import GoogleAuthButton from "@/components/auth/GoogleAuthButton";
 import LazyImage from "@/components/chat/LazyImage";
+import ServerStatusNote from "@/components/shared/ServerStatusNote";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
+import { hasGoogleAuth } from "@/config/env";
+import useDemoLogin from "@/hooks/useDemoLogin";
 import { loginSchema, type LoginFormData } from "@/schemas/authSchema";
 import { useAuthStore } from "@/store/useAuthStore";
-import { useGoogleLogin } from "@react-oauth/google";
+import { useServerStatus } from "@/store/useServerStatus";
 import { useState } from "react";
+import { FiPlay } from "react-icons/fi";
 import { LuLoader } from "react-icons/lu";
 import { Link, useNavigate } from "react-router-dom";
 
 const LoginPage = () => {
 	const navigate = useNavigate();
 	const { login, googleLogin } = useAuthStore();
+	const { startDemo, isStarting, label: demoLabel } = useDemoLogin();
+	const apiStatus = useServerStatus((state) => state.status);
 
 	const [formData, setFormData] = useState<LoginFormData>({
 		email: "",
@@ -20,7 +27,6 @@ const LoginPage = () => {
 		Partial<Record<keyof LoginFormData, string>>
 	>({});
 	const [isSubmitting, setIsSubmitting] = useState(false);
-	const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
 
 	const validateField = (name: keyof LoginFormData, value: string) => {
 		const result = loginSchema.safeParse({ ...formData, [name]: value });
@@ -67,25 +73,6 @@ const LoginPage = () => {
 			setIsSubmitting(false);
 		}
 	};
-
-	const googleResponse = useGoogleLogin({
-		onSuccess: async (tokenResponse) => {
-			setIsGoogleSubmitting(true);
-			try {
-				await googleLogin(tokenResponse.access_token);
-				navigate("/");
-			} catch (error) {
-				console.error("Google login error:", error);
-			} finally {
-				setIsGoogleSubmitting(false);
-			}
-		},
-		onError: () => {
-			console.error("Google OAuth error");
-			setIsGoogleSubmitting(false);
-		},
-		flow: "implicit", // or "auth-code" depending on your backend setup
-	});
 
 	return (
 		<div className='relative min-h-svh bg-[#060415] text-white flex items-center overflow-hidden selection:bg-[#7556d3]/30'>
@@ -152,31 +139,39 @@ const LoginPage = () => {
 								</p>
 							</div>
 
-							<button
+							<ServerStatusNote className='mb-4' />
+
+							<Button
 								type='button'
-								onClick={() => googleResponse()}
-								disabled={isGoogleSubmitting}
-								className='w-full flex items-center justify-center gap-3 bg-transparent border border-primary/50 hover:border-[#7556d3]/50 text-zinc-200 hover:text-white text-xs md:text-sm font-medium py-3 px-4 rounded-full transition-all duration-300 cursor-pointer active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed'>
-								<svg className='h-4 w-4' viewBox='0 0 24 24'>
-									<path
-										fill='#EA4335'
-										d='M12 5.04c1.64 0 3.12.56 4.28 1.67l3.2-3.2C17.52 1.56 14.96 1 12 1 7.35 1 3.4 3.65 1.5 7.5l3.86 3A7.02 7.02 0 0 1 12 5.04z'
+								onClick={startDemo}
+								disabled={isStarting}
+								className='w-full py-3 shadow-lg shadow-[#7556d3]/10 text-xs flex items-center justify-center gap-2'>
+								{isStarting ? (
+									<LuLoader className='animate-spin text-sm' />
+								) : (
+									<FiPlay className='text-[11px]' />
+								)}
+								{demoLabel}
+							</Button>
+
+							{hasGoogleAuth && (
+								<>
+									<div className='relative flex items-center my-6'>
+										<div className='grow border-t border-white/5'></div>
+										<span className='shrink mx-4 text-[10px] uppercase font-bold tracking-widest text-zinc-500 select-none'>
+											or continue with
+										</span>
+										<div className='grow border-t border-white/5'></div>
+									</div>
+
+									<GoogleAuthButton
+										onToken={async (accessToken) => {
+											await googleLogin(accessToken);
+											navigate("/");
+										}}
 									/>
-									<path
-										fill='#4285F4'
-										d='M23.49 12.27c0-.81-.07-1.59-.2-2.36H12v4.51h6.46a5.5 5.5 0 0 1-2.4 3.61l3.71 2.87c2.17-2 3.42-4.94 3.42-8.63z'
-									/>
-									<path
-										fill='#FBBC05'
-										d='M5.36 14.5a6.95 6.95 0 0 1 0-5c-.17-.5-.4-1-.7-1.48l-3.86-3A11.96 11.96 0 0 0 0 12c0 2.53.78 4.88 2.14 6.83l3.86-3a7.1 7.1 0 0 1-.64-1.33z'
-									/>
-									<path
-										fill='#34A853'
-										d='M12 23c3.24 0 5.97-1.08 7.96-2.92l-3.71-2.87a7.03 7.03 0 0 1-10.45-3.71l-3.87 3A11.97 11.97 0 0 0 12 23z'
-									/>
-								</svg>
-								{isGoogleSubmitting ? "Signing in..." : "Continue with Google"}
-							</button>
+								</>
+							)}
 
 							<div className='relative flex items-center my-6'>
 								<div className='grow border-t border-white/5'></div>
@@ -243,7 +238,9 @@ const LoginPage = () => {
 									{isSubmitting ? (
 										<>
 											<LuLoader className='animate-spin text-sm mr-2' />
-											Signing in...
+											{apiStatus === "ready"
+												? "Signing in..."
+												: "Waking server..."}
 										</>
 									) : (
 										"Sign In"

@@ -9,23 +9,55 @@ export const axiosInstance = axios.create({
 		"Content-Type": "application/json",
 	},
 	withCredentials: true,
+	timeout: 30_000,
 });
 
+/** Works for raw AxiosErrors and the normalized rejection objects below. */
+export const getErrorStatus = (error: unknown): number | undefined => {
+	if (axios.isAxiosError(error)) {
+		return error.response?.status;
+	}
+	if (error && typeof error === "object" && "statusCode" in error) {
+		const status = (error as { statusCode?: unknown }).statusCode;
+		if (typeof status === "number" && status > 0) return status;
+	}
+	return undefined;
+};
+
+/** True when a request never got an HTTP response (offline, timeout, CORS). */
+export const isNetworkError = (error: unknown): boolean => {
+	if (axios.isAxiosError(error)) return !error.response;
+	if (!error || typeof error !== "object") return false;
+	const record = error as { statusCode?: unknown; error?: unknown };
+	return (
+		record.statusCode === 0 ||
+		record.error === "ERR_NETWORK" ||
+		record.error === "ERR_TIMEOUT"
+	);
+};
+
 const isDefinitivelyInvalidRefresh = (err: unknown) => {
-	if (!axios.isAxiosError(err)) return false;
-	const status = err.response?.status;
+	const status = getErrorStatus(err);
 	return status === 401 || status === 403;
 };
 
 const normalizeError = (error: unknown) => {
 	if (axios.isAxiosError(error)) {
-		return (
-			error.response?.data ?? {
-				statusCode: 0,
-				message: error.message ?? "Something went wrong",
-				error: "ERR_NETWORK",
-			}
-		);
+		const statusCode = error.response?.status ?? 0;
+		const responseData: unknown = error.response?.data;
+
+		if (responseData && typeof responseData === "object") {
+			return { ...(responseData as Record<string, unknown>), statusCode };
+		}
+
+		const isTimeout = error.code === "ECONNABORTED";
+		return {
+			statusCode,
+			message: isTimeout
+				? "The request timed out. Please try again."
+				: (error.message ?? "Something went wrong"),
+			error: isTimeout ? "ERR_TIMEOUT" : "ERR_NETWORK",
+		};
 	}
 	return {
 		statusCode: 0,

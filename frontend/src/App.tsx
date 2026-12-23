@@ -3,14 +3,18 @@ import { routes } from "./routes";
 import { mapRoutes } from "./utils/router";
 import { useEffect } from "react";
 import { useAuthStore } from "./store/useAuthStore";
+import { useServerStatus } from "./store/useServerStatus";
 
 const AppRoutes = () => {
 	const navigate = useNavigate();
 	const { checkAuth, clearAuthState } = useAuthStore();
+	const startProbe = useServerStatus((state) => state.startProbe);
 
 	useEffect(() => {
-		checkAuth();
-	}, []);
+		// Warm the API while the visitor reads the page, then check the session.
+		void startProbe();
+		void checkAuth();
+	}, [checkAuth, startProbe]);
 
 	useEffect(() => {
 		const handleForcedLogout = () => {
@@ -20,7 +24,7 @@ const AppRoutes = () => {
 
 		window.addEventListener("auth:logout", handleForcedLogout);
 		return () => window.removeEventListener("auth:logout", handleForcedLogout);
-	}, [navigate]);
+	}, [clearAuthState, navigate]);
 
 	return <Routes>{mapRoutes(routes)}</Routes>;
 };

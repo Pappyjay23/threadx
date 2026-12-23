@@ -1,13 +1,14 @@
-import LoadingPage from "@/pages/loading/LoadingPage";
 import { useAuthStore } from "@/store/useAuthStore";
 import { Navigate, Outlet } from "react-router-dom";
 
 const PublicRoute = () => {
-  const { isAuthenticated, isLoading } = useAuthStore();
+	const { isAuthenticated, isLoading } = useAuthStore();
 
-	if (isLoading) return <LoadingPage />;
+	if (!isLoading && isAuthenticated) return <Navigate to='/' replace />;
 
-	return !isAuthenticated ? <Outlet /> : <Navigate to='/' replace />;
-}
+	// Public pages render immediately, even while the session check is
+	// still running against a possibly sleeping API.
+	return <Outlet />;
+};
 
-export default PublicRoute
+export default PublicRoute;
