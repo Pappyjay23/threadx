@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { toast } from "sonner";
-import Cookies from "js-cookie";
 import { authApi } from "@/api/auth";
 import { userApi } from "@/api/user";
 import type { AuthResponse, ErrorResponse } from "@/types/auth";
@@ -10,6 +9,7 @@ import {
 	getErrorStatus,
 	isNetworkError,
 } from "@/config/axios";
+import { getAccessToken, setAccessToken } from "@/config/token";
 import { io, type Socket } from "socket.io-client";
 import useChatStore from "./useChatStore";
 import { markServerUnreachable, waitForServer } from "./useServerStatus";
@@ -69,7 +69,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 	setIsLoading: (isLoading) => set({ isLoading }),
 
 	clearAuthState: () => {
-		Cookies.remove("accessToken");
+		setAccessToken(null);
 		set({ user: null, isAuthenticated: false });
 	},
 
@@ -81,22 +81,16 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 			return;
 		}
 
-		const hasToken = Cookies.get("accessToken");
-
-		if (!hasToken) {
-			try {
-				const { accessToken } = await authApi.refresh();
-				Cookies.set("accessToken", accessToken);
-			} catch (err) {
-				if (isNetworkError(err)) markServerUnreachable();
-				const status = getErrorStatus(err);
-				if (status === 401 || status === 403) {
-					Cookies.remove("accessToken");
-					set({ user: null, isAuthenticated: false });
-				}
-				set({ isLoading: false });
-				return;
-			}
+		// The access token lives in memory only, so every boot rehydrates the
+		// session from the httpOnly refresh cookie.
+		try {
+			const { accessToken } = await authApi.refresh();
+			setAccessToken(accessToken);
+		} catch (err) {
+			setAccessToken(null);
+			if (isNetworkError(err)) markServerUnreachable();
+			set({ user: null, isAuthenticated: false, isLoading: false });
+			return;
 		}
 
 		try {
@@ -107,7 +101,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 			if (isNetworkError(err)) markServerUnreachable();
 			const status = getErrorStatus(err);
 			if (status === 401 || status === 403) {
-				Cookies.remove("accessToken");
+				setAccessToken(null);
 				set({ user: null, isAuthenticated: false });
 			}
 		} finally {
@@ -119,7 +113,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 		await ensureServerAwake();
 		try {
 			const response: AuthResponse = await authApi.login({ email, password });
-			Cookies.set("accessToken", response.accessToken);
+			setAccessToken(response.accessToken);
 			set({ user: response.user, isAuthenticated: true });
 
 			get().connectSocket();
@@ -139,7 +133,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 				email,
 				password,
 			});
-			Cookies.set("accessToken", response.accessToken);
+			setAccessToken(response.accessToken);
 			set({ user: response.user, isAuthenticated: true });
 
 			get().connectSocket();
@@ -149,11 +143,11 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 		}
 	},
 
-	googleLogin: async (accessToken) => {
+	googleLogin: async (credential) => {
 		await ensureServerAwake();
 		try {
-			const response: AuthResponse = await authApi.googleLogin(accessToken);
-			Cookies.set("accessToken", response.accessToken);
+			const response: AuthResponse = await authApi.googleLogin(credential);
+			setAccessToken(response.accessToken);
 			set({ user: response.user, isAuthenticated: true });
 
 			get().connectSocket();
@@ -171,7 +165,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 		} catch (error) {
 			console.error("Logout error:", error);
 		} finally {
-			Cookies.remove("accessToken");
+			setAccessToken(null);
 			set({ user: null, isAuthenticated: false });
 		}
 	},
@@ -195,7 +189,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 		const { user } = get();
 		if (!user || get().socket?.connected) return;
 
-		const token = Cookies.get("accessToken");
+		const token = getAccessToken();
 
 		const socket = io(BASE_URL, {
 			withCredentials: true,

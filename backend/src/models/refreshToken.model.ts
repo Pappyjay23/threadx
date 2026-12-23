@@ -14,6 +14,16 @@ const refreshTokenSchema = new Schema(
 			required: true,
 			unique: true,
 		},
+		/** All tokens rotated from one login share a family, for reuse detection. */
+		familyId: {
+			type: String,
+			required: true,
+			index: true,
+		},
+		/** Set when this token has been exchanged for a newer one. */
+		rotatedAt: {
+			type: Date,
+		},
 		expiresAt: {
 			type: Date,
 			required: true,

@@ -4,9 +4,9 @@ import {
 	type AxiosResponse,
 	type InternalAxiosRequestConfig,
 } from "axios";
-import Cookies from "js-cookie";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axiosInstance, getErrorStatus, isNetworkError } from "./axios";
+import { getAccessToken, setAccessToken } from "./token";
 
 const makeResponse = (
 	config: InternalAxiosRequestConfig,
@@ -42,12 +42,12 @@ let originalAdapter: typeof axiosInstance.defaults.adapter;
 
 beforeEach(() => {
 	originalAdapter = holder.defaults.adapter;
-	Cookies.remove("accessToken");
+	setAccessToken(null);
 });
 
 afterEach(() => {
 	holder.defaults.adapter = originalAdapter;
-	Cookies.remove("accessToken");
+	setAccessToken(null);
 });
 
 describe("error helpers", () => {
@@ -78,8 +78,24 @@ describe("error helpers", () => {
 });
 
 describe("refresh interceptor", () => {
+	it("attaches the in-memory access token as a Bearer header", async () => {
+		setAccessToken("memory-token");
+		let seenAuthorization: string | undefined;
+
+		const adapter: AxiosAdapter = async (config) => {
+			seenAuthorization = config.headers?.Authorization as
+				| string
+				| undefined;
+			return makeResponse(config, 200, { success: true, data: null });
+		};
+		holder.defaults.adapter = adapter;
+
+		await axiosInstance.get("/user");
+		expect(seenAuthorization).toBe("Bearer memory-token");
+	});
+
 	it("refreshes once for concurrent 401s and retries both requests with the new token", async () => {
-		Cookies.set("accessToken", "expired-token");
+		setAccessToken("expired-token");
 		let refreshCalls = 0;
 		const attempts: Record<string, number> = {};
 
@@ -116,11 +132,11 @@ describe("refresh interceptor", () => {
 		expect(refreshCalls).toBe(1);
 		expect(attempts["/messages/chats"]).toBe(2);
 		expect(attempts["/messages/contacts"]).toBe(2);
-		expect(Cookies.get("accessToken")).toBe("fresh-token");
+		expect(getAccessToken()).toBe("fresh-token");
 	});
 
 	it("dispatches auth:logout only when the refresh token is definitively rejected", async () => {
-		Cookies.set("accessToken", "expired-token");
+		setAccessToken("expired-token");
 		const logoutListener = vi.fn();
 		window.addEventListener("auth:logout", logoutListener);
 
@@ -147,7 +163,7 @@ describe("refresh interceptor", () => {
 	});
 
 	it("keeps the session on transient network failures while refreshing", async () => {
-		Cookies.set("accessToken", "expired-token");
+		setAccessToken("expired-token");
 		const logoutListener = vi.fn();
 		window.addEventListener("auth:logout", logoutListener);
 

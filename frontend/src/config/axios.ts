@@ -1,5 +1,5 @@
 import axios from "axios";
-import Cookies from "js-cookie";
+import { getAccessToken, setAccessToken } from "./token";
 
 export const BASE_URL = import.meta.env.VITE_THREADX_API_URL;
 
@@ -76,7 +76,7 @@ const normalizeError = (error: unknown) => {
 };
 
 axiosInstance.interceptors.request.use((config) => {
-	const token = Cookies.get("accessToken");
+	const token = getAccessToken();
 	if (token) {
 		config.headers.Authorization = `Bearer ${token}`;
 	}
@@ -111,7 +111,7 @@ axiosInstance.interceptors.response.use(
 						.post("/auth/refresh", undefined)
 						.then((res) => {
 							const newToken = res.data.data.accessToken as string;
-							Cookies.set("accessToken", newToken);
+							setAccessToken(newToken);
 							return newToken;
 						})
 						.finally(() => {

@@ -15,8 +15,8 @@ export const authApi = {
 		const response = await axiosInstance.post("/auth/signup", data);
 		return response.data.data as AuthResponse;
 	},
-	googleLogin: async (accessToken: string) => {
-		const response = await axiosInstance.post("/auth/google", { accessToken });
+	googleLogin: async (credential: string) => {
+		const response = await axiosInstance.post("/auth/google", { credential });
 		return response.data.data as AuthResponse;
 	},
 
@@ -30,8 +30,6 @@ export const authApi = {
 	forgotPassword: async (email: string) => {
 		const response = await axiosInstance.post("/auth/forgot-password", {
 			email,
-			origin:
-				typeof window !== "undefined" ? window.location.origin : undefined,
 		});
 		return response.data;
 	},

@@ -141,7 +141,7 @@ const ResetPasswordPage: React.FC = () => {
 					<p className='text-sm text-red-400 mb-6'>{errors.token}</p>
 				) : (
 					<p className='text-sm text-zinc-300 leading-relaxed mb-6'>
-						Choose a strong password with at least 6 characters.
+						Choose a strong password with at least 8 characters.
 					</p>
 				)}
 

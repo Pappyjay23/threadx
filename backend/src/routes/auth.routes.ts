@@ -22,9 +22,11 @@ router.post("/google", arcjetProtection(authAj), googleAuth);
 router.post("/forgot-password", arcjetProtection(authAj), forgotPassword);
 router.post("/reset-password", arcjetProtection(authAj), resetPassword);
 router.post("/refresh", arcjetProtection(apiAj), refresh);
+// Logout authenticates with the refresh cookie alone, so an expired access
+// token can never trap a user in a session.
+router.post("/logout", arcjetProtection(apiAj), logout);
 
 router.use(protectAuth);
-router.post("/logout", logout);
 
 router.use(arcjetProtection(apiAj));
 router.get("/upload-profile-signature", uploadProfileSignature);

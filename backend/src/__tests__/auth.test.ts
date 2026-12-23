@@ -136,12 +136,69 @@ describe("POST /api/auth/refresh", () => {
 			.set("Cookie", firstCookie!);
 		expect(replay.status).toBe(401);
 
-		// New token still works and only one session remains stored.
+		// A near-simultaneous retry (e.g. a second tab) is rejected without
+		// revoking the freshly rotated session.
 		const secondRefresh = await request(app)
 			.post("/api/auth/refresh")
 			.set("Cookie", secondCookie!);
 		expect(secondRefresh.status).toBe(200);
-		expect(await RefreshToken.countDocuments()).toBe(1);
+		expect(
+			await RefreshToken.countDocuments({ rotatedAt: { $exists: false } }),
+		).toBe(1);
+	});
+
+	it("revokes the whole session family when a rotated token is replayed after the grace window", async () => {
+		const signupRes = await signup();
+		const firstCookie = getCookie(signupRes, "refreshToken")!;
+
+		const rotated = await request(app)
+			.post("/api/auth/refresh")
+			.set("Cookie", firstCookie);
+		expect(rotated.status).toBe(200);
+		const secondCookie = getCookie(rotated, "refreshToken")!;
+
+		// Pretend the rotation happened a minute ago (outside the grace window).
+		const firstToken = firstCookie.replace("refreshToken=", "");
+		await RefreshToken.updateOne(
+			{ tokenHash: hashToken(firstToken) },
+			{ $set: { rotatedAt: new Date(Date.now() - 60_000) } },
+		);
+
+		const replay = await request(app)
+			.post("/api/auth/refresh")
+			.set("Cookie", firstCookie);
+		expect(replay.status).toBe(401);
+		expect(replay.body.message).toBe("Refresh token reuse detected");
+
+		// The entire family — including the newest token — is revoked.
+		expect(await RefreshToken.countDocuments()).toBe(0);
+		const afterRevoke = await request(app)
+			.post("/api/auth/refresh")
+			.set("Cookie", secondCookie);
+		expect(afterRevoke.status).toBe(401);
+	});
+
+	it("lets exactly one of two concurrent refreshes win without revoking the session", async () => {
+		const signupRes = await signup();
+		const cookie = getCookie(signupRes, "refreshToken")!;
+
+		const [first, second] = await Promise.all([
+			request(app).post("/api/auth/refresh").set("Cookie", cookie),
+			request(app).post("/api/auth/refresh").set("Cookie", cookie),
+		]);
+
+		const statuses = [first.status, second.status].sort();
+		expect(statuses).toEqual([200, 401]);
+		expect(
+			await RefreshToken.countDocuments({ rotatedAt: { $exists: false } }),
+		).toBe(1);
+
+		const winner = first.status === 200 ? first : second;
+		const winnerCookie = getCookie(winner, "refreshToken")!;
+		const next = await request(app)
+			.post("/api/auth/refresh")
+			.set("Cookie", winnerCookie);
+		expect(next.status).toBe(200);
 	});
 
 	it("rejects missing or malformed refresh cookies", async () => {
@@ -173,6 +230,18 @@ describe("POST /api/auth/logout", () => {
 			.post("/api/auth/refresh")
 			.set("Cookie", cookie);
 		expect(refreshAfterLogout.status).toBe(401);
+	});
+
+	it("logs out with the refresh cookie alone, even without a valid access token", async () => {
+		const signupRes = await signup();
+		const cookie = getCookie(signupRes, "refreshToken")!;
+
+		const logoutRes = await request(app)
+			.post("/api/auth/logout")
+			.set("Cookie", cookie);
+
+		expect(logoutRes.status).toBe(200);
+		expect(await RefreshToken.countDocuments()).toBe(0);
 	});
 });
 
@@ -216,8 +285,21 @@ describe("protectAuth middleware", () => {
 });
 
 describe("password reset flow", () => {
+	it("answers identically for unknown emails and creates no reset token", async () => {
+		const unknown = await request(app)
+			.post("/api/auth/forgot-password")
+			.send({ email: "nobody@example.com" });
+
+		expect(unknown.status).toBe(200);
+		expect(unknown.body.message).toBe(
+			"If an account exists for that email, a password reset link has been sent.",
+		);
+		expect(await PasswordResetToken.countDocuments()).toBe(0);
+	});
+
 	it("stores a hashed reset token on request and resets the password with a valid token", async () => {
-		await signup();
+		const signupRes = await signup();
+		const originalRefreshCookie = getCookie(signupRes, "refreshToken")!;
 		const user = await User.findOne({ email: SIGNUP.email });
 		expect(user).toBeTruthy();
 
@@ -249,6 +331,12 @@ describe("password reset flow", () => {
 		expect(
 			await PasswordResetToken.countDocuments({ userId: user!._id }),
 		).toBe(0);
+		// Every existing session is revoked by a password reset.
+		expect(await RefreshToken.countDocuments({ userId: user!._id })).toBe(0);
+		const staleSession = await request(app)
+			.post("/api/auth/refresh")
+			.set("Cookie", originalRefreshCookie);
+		expect(staleSession.status).toBe(401);
 
 		const oldPasswordLogin = await request(app)
 			.post("/api/auth/login")
@@ -270,5 +358,55 @@ describe("password reset flow", () => {
 
 		expect(res.status).toBe(401);
 		expect(res.body.message).toBe("Invalid or expired token");
+	});
+});
+
+describe("upload signatures", () => {
+	it("returns short-lived, folder-scoped Cloudinary signatures", async () => {
+		const signupRes = await signup();
+		const token = signupRes.body.data.accessToken as string;
+
+		const profile = await request(app)
+			.get("/api/auth/upload-profile-signature")
+			.set("Authorization", `Bearer ${token}`);
+		const message = await request(app)
+			.get("/api/messages/upload-message-signature")
+			.set("Authorization", `Bearer ${token}`);
+		const group = await request(app)
+			.get("/api/messages/upload-group-avatar-signature")
+			.set("Authorization", `Bearer ${token}`);
+
+		for (const res of [profile, message, group]) {
+			expect(res.status).toBe(200);
+			expect(res.body.allowedFormats).toBe("jpg,jpeg,png,webp,gif");
+			expect(typeof res.body.publicId).toBe("string");
+			expect(res.body.publicId.length).toBeGreaterThan(10);
+			expect(typeof res.body.signature).toBe("string");
+			expect(res.body.signature.length).toBeGreaterThan(20);
+		}
+
+		expect(profile.body.folder).toBe("threadx/profile-pictures");
+		expect(message.body.folder).toBe("threadx/messages");
+		expect(group.body.folder).toBe("threadx/group-avatars");
+	});
+});
+
+describe("POST /api/auth/google", () => {
+	it("rejects a malformed Google ID token with 401 rather than crashing", async () => {
+		const res = await request(app)
+			.post("/api/auth/google")
+			.send({ credential: "not-a-google-id-token" });
+
+		expect(res.status).toBe(401);
+		expect(res.body.message).toBe("Google authentication failed");
+	});
+
+	it("requires a credential instead of a raw access token", async () => {
+		const res = await request(app)
+			.post("/api/auth/google")
+			.send({ accessToken: "legacy-access-token" });
+
+		expect(res.status).toBe(400);
+		expect(res.body.message).toBe("Validation failed");
 	});
 });

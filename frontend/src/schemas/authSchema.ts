@@ -1,8 +1,13 @@
 import { z } from "zod";
 
+const newPasswordSchema = z
+	.string()
+	.min(8, "Password must be at least 8 characters")
+	.max(128, "Password must be less than 128 characters");
+
 export const loginSchema = z.object({
 	email: z.email("Invalid email address").toLowerCase().trim(),
-	password: z.string().min(6, "Password must be at least 6 characters"),
+	password: z.string().min(1, "Password is required"),
 });
 
 export const signupSchema = z.object({
@@ -17,7 +22,7 @@ export const signupSchema = z.object({
 		.max(50, "Last name must be less than 50 characters")
 		.trim(),
 	email: z.email("Invalid email address").toLowerCase().trim(),
-	password: z.string().min(6, "Password must be at least 6 characters"),
+	password: newPasswordSchema,
 });
 
 export const forgotPasswordSchema = z.object({
@@ -27,7 +32,7 @@ export const forgotPasswordSchema = z.object({
 export const resetPasswordSchema = z
 	.object({
 		token: z.string().min(1, "Reset token is required"),
-		newPassword: z.string().min(6, "Password must be at least 6 characters"),
+		newPassword: newPasswordSchema,
 		confirmPassword: z.string().min(1, "Please confirm your password"),
 	})
 	.refine((data) => data.newPassword === data.confirmPassword, {
