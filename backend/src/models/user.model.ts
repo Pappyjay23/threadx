@@ -13,6 +13,7 @@ export interface IUser extends Document {
 	password?: string;
 	picture?: string;
 	authProvider: AuthProvider;
+	isDemo: boolean;
 	createdAt: Date;
 	updatedAt: Date;
 	pinnedChats: mongoose.Types.ObjectId[];
@@ -42,6 +43,10 @@ const userSchema = new Schema<IUser, IUserModel>(
 			type: String,
 			enum: ["email", "google"],
 			default: "email",
+		},
+		isDemo: {
+			type: Boolean,
+			default: false,
 		},
 		pinnedChats: [
 			{

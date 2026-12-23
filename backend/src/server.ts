@@ -11,6 +11,7 @@ import { originValidator } from "./middlewares/origin.middleware.js";
 import authRoutes from "./routes/auth.routes.js";
 import messageRoutes from "./routes/message.routes.js";
 import userRoutes from "./routes/user.routes.js";
+import { ensureDemoData } from "./scripts/seed.js";
 
 const PORT = ENV.PORT || 5001;
 
@@ -44,8 +45,28 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 	});
 });
 
+const DEMO_MODE =
+	(ENV.SEED_DEMO ?? "").toLowerCase() === "true" || ENV.SEED_DEMO === "1";
+
+const seedDemoIfEnabled = async () => {
+	if (!DEMO_MODE) return;
+
+	try {
+		const { seeded } = await ensureDemoData();
+		console.log(
+			seeded
+				? "Demo workspace was stale or missing — refreshed."
+				: "Demo workspace is fresh.",
+		);
+	} catch (error) {
+		console.error("Demo workspace refresh failed:", error);
+	}
+};
+
 connectDB()
-	.then(() => {
+	.then(async () => {
+		await seedDemoIfEnabled();
+
 		server.listen(PORT, () => {
 			console.log(`Server running on port ${PORT}`);
 		});

@@ -27,6 +27,11 @@ export const getContacts = async (req: AuthRequest, res: Response) => {
 		const limit = CONTACTS_PAGE_LIMIT;
 		const search = (req.query.search as string)?.trim() ?? "";
 
+		const viewer = await User.findById(loggedInUserId)
+			.select("isDemo")
+			.lean();
+		const isDemoViewer = viewer?.isDemo === true;
+
 		const searchFilter = search
 			? {
 					$or: [
@@ -39,6 +44,9 @@ export const getContacts = async (req: AuthRequest, res: Response) => {
 
 		const filter = {
 			_id: { $ne: loggedInUserId },
+			// Demo accounts only ever see other demo accounts, and real accounts
+			// never see demo accounts.
+			...(isDemoViewer ? { isDemo: true } : { isDemo: { $ne: true } }),
 			...searchFilter,
 		};
 
@@ -466,9 +474,17 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 					.status(400)
 					.json({ message: "You cannot send a message to yourself." });
 
-			const receiverExists = await User.exists({ _id: partnerId });
-			if (!receiverExists)
+			const [sender, receiver] = await Promise.all([
+				User.findById(loggedInUserId).select("isDemo").lean(),
+				User.findById(partnerId).select("isDemo").lean(),
+			]);
+			if (!receiver)
 				return res.status(404).json({ message: "Receiver not found." });
+			if (Boolean(sender?.isDemo) !== Boolean(receiver.isDemo)) {
+				return res
+					.status(403)
+					.json({ message: "Demo accounts can only message demo accounts." });
+			}
 
 			const participants = [loggedInUserId as string, partnerId as string]
 				.sort()
