@@ -49,30 +49,20 @@ const getConfiguredClientOrigin = () => {
 	return `${configured.protocol}//${configured.host}`;
 };
 
-export const getPasswordResetBaseUrl = (origin?: string) => {
+/**
+ * Reset links are always built from the configured CLIENT_URL — never from
+ * request input — so an attacker cannot redirect a victim's reset email to a
+ * domain they control.
+ */
+export const getPasswordResetBaseUrl = () => {
 	const configuredOrigin = getConfiguredClientOrigin();
-	const incomingOrigin = parseUrl(origin);
-
-	if (
-		incomingOrigin &&
-		["http:", "https:"].includes(incomingOrigin.protocol) &&
-		configuredOrigin
-	) {
-		const configuredHost = new URL(configuredOrigin).host.toLowerCase();
-		const incomingHost = incomingOrigin.host.toLowerCase();
-
-		if (incomingHost === configuredHost) {
-			return `${incomingOrigin.protocol}//${incomingOrigin.host}`;
-		}
+	if (configuredOrigin) {
+		return configuredOrigin;
 	}
 
-	if (
-		incomingOrigin &&
-		["http:", "https:"].includes(incomingOrigin.protocol) &&
-		!configuredOrigin
-	) {
-		return `${incomingOrigin.protocol}//${incomingOrigin.host}`;
+	if (ENV.NODE_ENV === "production") {
+		throw new Error("CLIENT_URL must be a valid http(s) URL in production");
 	}
 
-	return configuredOrigin || "http://localhost:5173";
+	return "http://localhost:5173";
 };

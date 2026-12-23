@@ -1,6 +1,31 @@
 import { describe, expect, it } from "vitest";
+import request from "supertest";
+import app from "../app.js";
+import { parseEnv } from "../config/env.config.js";
 import { isAllowedOrigin } from "../config/socket.config.js";
 import { getPasswordResetBaseUrl } from "../utils/response.utils.js";
+
+describe("app-level error handling", () => {
+	it("returns JSON 404 for unknown routes", async () => {
+		const res = await request(app).get("/api/does-not-exist");
+
+		expect(res.status).toBe(404);
+		expect(res.body).toEqual({
+			success: false,
+			message: "Route not found",
+		});
+	});
+
+	it("returns JSON 400 for malformed JSON bodies", async () => {
+		const res = await request(app)
+			.post("/api/auth/login")
+			.set("Content-Type", "application/json")
+			.send("{not-valid-json");
+
+		expect(res.status).toBe(400);
+		expect(res.body.message).toBe("Malformed JSON body");
+	});
+});
 
 describe("isAllowedOrigin (development/test mode)", () => {
 	it("allows loopback origins on any port and non-browser requests", () => {
@@ -21,14 +46,44 @@ describe("isAllowedOrigin (development/test mode)", () => {
 });
 
 describe("getPasswordResetBaseUrl", () => {
-	it("uses the configured CLIENT_URL and ignores mismatched request origins", () => {
+	it("uses only the configured CLIENT_URL, never request input", () => {
 		expect(getPasswordResetBaseUrl()).toBe("http://localhost:5173");
-		expect(getPasswordResetBaseUrl("http://localhost:5173")).toBe(
-			"http://localhost:5173",
-		);
-		expect(getPasswordResetBaseUrl("https://evil.example")).toBe(
-			"http://localhost:5173",
-		);
-		expect(getPasswordResetBaseUrl("not a url")).toBe("http://localhost:5173");
+	});
+});
+
+describe("parseEnv", () => {
+	const base = {
+		MONGODB_URI: "mongodb://127.0.0.1:27017/threadx",
+		JWT_ACCESS_SECRET: "a".repeat(32),
+		JWT_REFRESH_SECRET: "b".repeat(32),
+	};
+
+	it("applies defaults and treats empty optional values as unset", () => {
+		const env = parseEnv({ ...base, ARCJET_KEY: "", PORT: "6000" });
+
+		expect(env.NODE_ENV).toBe("development");
+		expect(env.PORT).toBe(6000);
+		expect(env.ARCJET_KEY).toBeUndefined();
+	});
+
+	it("fails with a readable error listing missing or weak keys", () => {
+		expect(() => parseEnv({})).toThrow(/MONGODB_URI/);
+		expect(() =>
+			parseEnv({ ...base, JWT_ACCESS_SECRET: "too-short" }),
+		).toThrow(/JWT_ACCESS_SECRET/);
+	});
+
+	it("requires CLIENT_URL and ARCJET_KEY in production", () => {
+		expect(() =>
+			parseEnv({ ...base, NODE_ENV: "production" }),
+		).toThrow(/CLIENT_URL/);
+
+		const env = parseEnv({
+			...base,
+			NODE_ENV: "production",
+			CLIENT_URL: "https://threadx.example",
+			ARCJET_KEY: "ajkey_test",
+		});
+		expect(env.NODE_ENV).toBe("production");
 	});
 });
