@@ -59,6 +59,15 @@ const normalizeError = (error: unknown) => {
 			error: isTimeout ? "ERR_TIMEOUT" : "ERR_NETWORK",
 		};
 	}
+	// Already normalized by this interceptor (e.g. a failed /auth/refresh).
+	if (
+		error &&
+		typeof error === "object" &&
+		"statusCode" in error &&
+		"message" in error
+	) {
+		return error;
+	}
 	return {
 		statusCode: 0,
 		message: "Something went wrong",

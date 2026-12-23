@@ -58,6 +58,10 @@ type ChatState = {
 	initGlobalSubscriptions: () => void;
 };
 
+// Monotonic id for history loads so a slow response can never overwrite a
+// newer conversation's messages.
+let messagesRequestId = 0;
+
 const useChatStore = create<ChatState>((set, get) => ({
 	chats: [],
 	setChats: (chats) => set({ chats }),
@@ -145,25 +149,52 @@ const useChatStore = create<ChatState>((set, get) => ({
 	},
 
 	getMessages: async (id) => {
+		const requestId = (messagesRequestId += 1);
 		set({ isMessagesLoading: true });
+
+		const applyHistory = (
+			history: Message[],
+			meta: { hasMore: boolean; lastReadAt: string | null },
+		) => {
+			set((state) => {
+				// Preserve optimistic sends and socket deliveries that arrived while
+				// the history request was in flight — the fetched page predates them.
+				const fetchedIds = new Set(history.map((message) => message._id));
+				const pending = state.messages.filter(
+					(message) =>
+						message.conversationId === id && !fetchedIds.has(message._id),
+				);
+				return {
+					messages: [...history, ...pending],
+					messagesHasMore: meta.hasMore,
+					lastReadAt: meta.lastReadAt,
+				};
+			});
+		};
+
 		try {
 			// Try conversation ID first
 			const { messages, hasMore, lastReadAt } =
 				await messageApi.getMessagesByConversationId(id);
-			set({ messages, messagesHasMore: hasMore, lastReadAt });
+			if (requestId !== messagesRequestId) return;
+			applyHistory(messages, { hasMore, lastReadAt });
 		} catch (error) {
 			// Fallback to userId for direct chats selected from contacts
 			try {
 				const { messages, hasMore, lastReadAt } =
 					await messageApi.getMessagesByUserId(id);
-				set({ messages, messagesHasMore: hasMore, lastReadAt });
+				if (requestId !== messagesRequestId) return;
+				applyHistory(messages, { hasMore, lastReadAt });
 			} catch {
+				if (requestId !== messagesRequestId) return;
 				toast.error(
 					(error as ErrorResponse)?.message ?? "Failed to fetch messages",
 				);
 			}
 		} finally {
-			set({ isMessagesLoading: false });
+			if (requestId === messagesRequestId) {
+				set({ isMessagesLoading: false });
+			}
 		}
 	},
 
