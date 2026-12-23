@@ -13,6 +13,9 @@ dist-ssr
 dev-dist
 *.local
 .env
+coverage
+playwright-report
+test-results
 
 # Editor directories and files
 .vscode/*
