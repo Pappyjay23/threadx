@@ -72,6 +72,9 @@ connectDB()
 		});
 	})
 	.catch((error) => {
-		console.error("Error connecting to MongoDB:", error);
+		console.error(
+			"Failed to connect to MongoDB — exiting:",
+			error instanceof Error ? error.message : error,
+		);
 		process.exit(1);
 	});

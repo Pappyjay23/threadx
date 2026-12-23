@@ -14,25 +14,37 @@ const server = http.createServer(app);
 
 const devOrigins = ["http://localhost:5173", "http://localhost:5001"];
 
+// In development, accept any loopback origin: Vite auto-increments ports
+// (5173 -> 5174 -> 5175 ...) when another dev server is already running.
+const devLoopbackOrigin =
+	/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+
 const prodOrigins = [ENV.CLIENT_URL, ENV.SERVER_URL].filter(
 	Boolean,
 ) as string[];
 
-if (ENV.NODE_ENV === "production" && prodOrigins.length === 0) {
+const isProduction = ENV.NODE_ENV === "production";
+
+if (isProduction && prodOrigins.length === 0) {
 	console.error(
 		"WARNING: No CORS origins configured for production. Set CLIENT_URL or SERVER_URL.",
 	);
 }
 
-export const allowedOrigins =
-	ENV.NODE_ENV === "production" ? prodOrigins : devOrigins;
+export const allowedOrigins = isProduction ? prodOrigins : devOrigins;
+
+export const isAllowedOrigin = (origin?: string): boolean => {
+	if (!origin) return true;
+	if (isProduction) return prodOrigins.includes(origin);
+	return devOrigins.includes(origin) || devLoopbackOrigin.test(origin);
+};
 
 export const corsOptions = {
 	origin: (
 		origin: string | undefined,
 		callback: (err: Error | null, allow?: boolean) => void,
 	) => {
-		if (!origin || allowedOrigins.includes(origin)) {
+		if (isAllowedOrigin(origin)) {
 			callback(null, true);
 		} else {
 			callback(new Error("Not allowed by CORS"));
