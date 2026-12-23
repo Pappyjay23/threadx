@@ -1,7 +1,6 @@
 import type { CookieOptions, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import z from "zod";
-import { OAuth2Client } from "google-auth-library";
 import { ENV } from "../config/env.config.js";
 import type { AuthRequest } from "../middlewares/auth.middleware.js";
 import RefreshToken from "../models/refreshToken.model.js";
@@ -34,8 +33,6 @@ import {
 	sendWelcomeEmail,
 } from "../utils/email.utils.js";
 import cloudinary from "../config/cloudinary.config.js";
-
-const googleClient = new OAuth2Client(ENV.GOOGLE_CLIENT_ID);
 
 const getBaseCookieOptions = (): CookieOptions => {
 	const isProduction = ENV.NODE_ENV === "production";
@@ -270,7 +267,7 @@ export const logout = async (req: AuthRequest, res: Response) => {
 		res.clearCookie("refreshToken", clearOptions(getRefreshCookieOptions()));
 
 		sendSuccessResponse(res, 200, "Logged out successfully");
-	} catch (error) {
+	} catch {
 		sendErrorResponse(res, 500, "Error logging out");
 	}
 };
@@ -444,7 +441,7 @@ export const resetPassword = async (req: Request, res: Response) => {
 	}
 };
 
-export const uploadProfileSignature = (req: Request, res: Response) => {
+export const uploadProfileSignature = (_req: Request, res: Response) => {
 	const timestamp = Math.round(Date.now() / 1000);
 	const folder = "threadx/profile-pictures";
 

@@ -4,7 +4,6 @@ import cloudinary from "../config/cloudinary.config.js";
 import { ENV } from "../config/env.config.js";
 import type { AuthRequest } from "../middlewares/auth.middleware.js";
 import Conversation from "../models/conversation.model.js";
-import type { IConversation } from "../models/conversation.model.js";
 import Message from "../models/message.model.js";
 import User from "../models/user.model.js";
 import type { IUser } from "../models/user.model.js";
@@ -422,7 +421,7 @@ export const getMessagesByUserId = async (req: AuthRequest, res: Response) => {
 	}
 };
 
-export const uploadMessageSignature = (req: AuthRequest, res: Response) => {
+export const uploadMessageSignature = (_req: AuthRequest, res: Response) => {
 	const timestamp = Math.round(Date.now() / 1000);
 	const folder = "threadx/messages";
 	const signature = cloudinary.utils.api_sign_request(
@@ -835,7 +834,7 @@ export const deleteDirectChat = async (req: AuthRequest, res: Response) => {
 	}
 };
 
-export const uploadGroupAvatarSignature = (req: AuthRequest, res: Response) => {
+export const uploadGroupAvatarSignature = (_req: AuthRequest, res: Response) => {
 	const timestamp = Math.round(Date.now() / 1000);
 	const folder = "threadx/group-avatars";
 	const signature = cloudinary.utils.api_sign_request(

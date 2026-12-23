@@ -1,18 +1,24 @@
 {
   "name": "threadx-backend",
   "version": "1.0.0",
+  "description": "ThreadX API — Express 5, Socket.IO, MongoDB",
   "main": "dist/server.js",
   "type": "module",
   "scripts": {
     "dev": "cross-env NODE_ENV=development nodemon",
     "build": "tsc",
     "start": "cross-env NODE_ENV=production node dist/server.js",
-    "seed": "tsx src/scripts/seed.ts"
+    "start:e2e": "tsx src/scripts/e2e-server.ts",
+    "seed": "tsx src/scripts/seed.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "description": "",
+  "author": "Pappyjay23",
+  "license": "MIT",
   "dependencies": {
     "@arcjet/inspect": "^1.4.0",
     "@arcjet/node": "^1.4.0",
@@ -32,15 +38,24 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@eslint/js": "^9.37.0",
     "@types/bcrypt": "^6.0.0",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/nodemailer": "^8.0.0",
+    "@types/supertest": "^7.2.1",
     "cross-env": "^10.1.0",
+    "eslint": "^9.37.0",
+    "globals": "^16.4.0",
     "nodemon": "^3.1.14",
+    "prettier": "^3.10.3",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.3.2",
     "tsx": "^4.22.0",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
   }
 }

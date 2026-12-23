@@ -12,6 +12,9 @@ const sendMail = async (
 	targetEmail: string,
 	html: string,
 ) => {
+	// Never send real email from automated tests.
+	if (ENV.NODE_ENV === "test") return;
+
 	if (ENV.NODE_ENV === "development") {
 		const info = await transporter.sendMail({
 			from: `${sender.name} <${sender.email}>`,

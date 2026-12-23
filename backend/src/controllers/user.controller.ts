@@ -22,7 +22,7 @@ export const getCurrentUser = async (req: AuthRequest, res: Response) => {
 			"Current user fetched successfully",
 			userWithoutPassword,
 		);
-	} catch (error) {
+	} catch {
 		sendErrorResponse(res, 500, "Error fetching current user");
 	}
 };
