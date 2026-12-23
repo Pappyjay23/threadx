@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import { ENV } from "../config/env.config.js";
 
 export const sendSuccessResponse = <T>(
 	res: Response,
@@ -39,7 +40,7 @@ const parseUrl = (value?: string) => {
 };
 
 const getConfiguredClientOrigin = () => {
-	const configured = parseUrl(process.env.CLIENT_URL);
+	const configured = parseUrl(ENV.CLIENT_URL);
 
 	if (!configured || !["http:", "https:"].includes(configured.protocol)) {
 		return null;

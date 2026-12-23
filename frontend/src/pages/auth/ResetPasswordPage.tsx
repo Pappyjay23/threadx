@@ -8,17 +8,13 @@ import {
 } from "@/schemas/authSchema";
 import type { ErrorResponse } from "@/types/auth";
 import React, { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
-const useQuery = () => {
-	return new URLSearchParams(useLocation().search);
-};
-
 const ResetPasswordPage: React.FC = () => {
-	const query = useQuery();
+	const [searchParams] = useSearchParams();
+	const token = searchParams.get("token") || "";
 	const navigate = useNavigate();
-	const token = query.get("token") || "";
 
 	const [formData, setFormData] = useState<ResetPasswordFormData>({
 		token,
