@@ -4,7 +4,7 @@ import type { Chat, Contact, Message } from "@/types/chat";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { useAuthStore } from "./useAuthStore";
-import { axiosInstance } from "@/config/axios";
+import { uploadImageToCloudinary } from "@/utils/cloudinaryUpload";
 
 type ChatState = {
 	chats: Chat[];
@@ -245,27 +245,10 @@ const useChatStore = create<ChatState>((set, get) => ({
 			let imageUrl: string | null = null;
 
 			if (imageFile) {
-				const { data } = await axiosInstance.get(
+				imageUrl = await uploadImageToCloudinary(
 					"/messages/upload-message-signature",
+					imageFile,
 				);
-				const { timestamp, signature, cloudName, apiKey, folder } = data;
-
-				const formData = new FormData();
-				formData.append("file", imageFile);
-				formData.append("timestamp", String(timestamp));
-				formData.append("signature", signature);
-				formData.append("api_key", apiKey);
-				formData.append("folder", folder);
-
-				const cloudinaryRes = await fetch(
-					`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
-					{ method: "POST", body: formData },
-				);
-
-				if (!cloudinaryRes.ok) throw new Error("Failed to upload image");
-
-				const cloudinaryData = await cloudinaryRes.json();
-				imageUrl = cloudinaryData.secure_url;
 
 				await new Promise((resolve) => {
 					const img = new Image();

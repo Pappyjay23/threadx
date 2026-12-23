@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
+import mongoose from "mongoose";
 import app from "../app.js";
 import Conversation from "../models/conversation.model.js";
 import Message from "../models/message.model.js";
@@ -168,5 +169,115 @@ describe("group chats", () => {
 		expect(deleteRes.status).toBe(200);
 		expect(await Message.countDocuments({ conversationId: groupId })).toBe(0);
 		expect(await Conversation.findById(groupId)).toBeNull();
+	});
+});
+
+describe("group validation and demo guardrails", () => {
+	it("rejects malformed payloads and unknown participants with 400 instead of 500", async () => {
+		const alice = await createTestUser({
+			firstName: "Alice",
+			email: "alice@example.com",
+		});
+		const bob = await createTestUser({
+			firstName: "Bob",
+			email: "bob@example.com",
+		});
+
+		const badId = await request(app)
+			.post("/api/messages/groups")
+			.set("Authorization", alice.auth)
+			.send({ name: "Team", participants: ["not-an-id"] });
+		expect(badId.status).toBe(400);
+
+		const unknownUser = await request(app)
+			.post("/api/messages/groups")
+			.set("Authorization", alice.auth)
+			.send({
+				name: "Team",
+				participants: [new mongoose.Types.ObjectId().toString()],
+			});
+		expect(unknownUser.status).toBe(400);
+
+		const longName = await request(app)
+			.post("/api/messages/groups")
+			.set("Authorization", alice.auth)
+			.send({
+				name: "x".repeat(101),
+				participants: [bob.user._id.toString()],
+			});
+		expect(longName.status).toBe(400);
+
+		const badAvatar = await request(app)
+			.post("/api/messages/groups")
+			.set("Authorization", alice.auth)
+			.send({
+				name: "Team",
+				participants: [bob.user._id.toString()],
+				groupAvatar: "https://evil.example/avatar.png",
+			});
+		expect(badAvatar.status).toBe(400);
+
+		const validAvatar = await request(app)
+			.post("/api/messages/groups")
+			.set("Authorization", alice.auth)
+			.send({
+				name: "Team",
+				participants: [bob.user._id.toString()],
+				groupAvatar:
+					"https://res.cloudinary.com/test-cloud/image/upload/v1/threadx/group-avatars/team.png",
+			});
+		expect(validAvatar.status).toBe(201);
+		const groupId = validAvatar.body.data._id as string;
+
+		const badUpdate = await request(app)
+			.patch("/api/messages/groups/not-an-id")
+			.set("Authorization", alice.auth)
+			.send({ name: "X" });
+		expect(badUpdate.status).toBe(400);
+
+		const badAdd = await request(app)
+			.post(`/api/messages/groups/${groupId}/members`)
+			.set("Authorization", alice.auth)
+			.send({ participants: ["nope"] });
+		expect(badAdd.status).toBe(400);
+
+		const badRemove = await request(app)
+			.post(`/api/messages/groups/${groupId}/remove`)
+			.set("Authorization", alice.auth)
+			.send({ userId: "nope" });
+		expect(badRemove.status).toBe(400);
+	});
+
+	it("never mixes demo accounts and real accounts inside a group", async () => {
+		const demoAdmin = await createTestUser({
+			firstName: "Demo",
+			email: "demo@threadx.app",
+			isDemo: true,
+		});
+		const demoMember = await createTestUser({
+			firstName: "Ada",
+			email: "ada@threadx.app",
+			isDemo: true,
+		});
+		const realUser = await createTestUser({
+			firstName: "Real",
+			email: "real@example.com",
+		});
+
+		const demoWithReal = await createGroup(demoAdmin, [realUser], "Mixed");
+		expect(demoWithReal.status).toBe(403);
+
+		const realWithDemo = await createGroup(realUser, [demoAdmin], "Mixed");
+		expect(realWithDemo.status).toBe(403);
+
+		const demoGroup = await createGroup(demoAdmin, [demoMember], "Demo Team");
+		expect(demoGroup.status).toBe(201);
+		const groupId = demoGroup.body.data._id as string;
+
+		const addReal = await request(app)
+			.post(`/api/messages/groups/${groupId}/members`)
+			.set("Authorization", demoAdmin.auth)
+			.send({ participants: [realUser.user._id.toString()] });
+		expect(addReal.status).toBe(403);
 	});
 });

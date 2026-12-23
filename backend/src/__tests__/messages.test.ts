@@ -387,3 +387,135 @@ describe("contacts and demo guardrails", () => {
 		expect(demoToDemo.status).toBe(201);
 	});
 });
+
+describe("authorization and input validation hardening", () => {
+	it("forbids non-participants from marking a conversation read or pinning it", async () => {
+		const alice = await createTestUser({ email: "alice@example.com" });
+		const bob = await createTestUser({ email: "bob@example.com" });
+		const carol = await createTestUser({ email: "carol@example.com" });
+
+		const sent = await sendMessage(alice, bob.user._id.toString(), {
+			text: "Private message",
+		});
+		const conversationId = sent.body.data.conversationId as string;
+
+		const readByOutsider = await request(app)
+			.post(`/api/messages/${conversationId}/read`)
+			.set("Authorization", carol.auth);
+		expect(readByOutsider.status).toBe(403);
+
+		const pinByOutsider = await request(app)
+			.patch(`/api/messages/${conversationId}/pin`)
+			.set("Authorization", carol.auth);
+		expect(pinByOutsider.status).toBe(403);
+
+		// Nothing changed for the real participants.
+		const conversation = await Conversation.findById(conversationId);
+		expect(
+			conversation?.unreadCount.get(bob.user._id.toString()),
+		).toBe(1);
+		const carolDoc = await User.findById(carol.user._id);
+		expect(carolDoc?.pinnedChats).toHaveLength(0);
+	});
+
+	it("returns 400 for malformed ids and 404 for unknown conversations", async () => {
+		const alice = await createTestUser({ email: "alice@example.com" });
+
+		const badRead = await request(app)
+			.post("/api/messages/not-an-object-id/read")
+			.set("Authorization", alice.auth);
+		const badPin = await request(app)
+			.patch("/api/messages/not-an-object-id/pin")
+			.set("Authorization", alice.auth);
+		const badHistory = await request(app)
+			.get("/api/messages/conversations/not-an-object-id")
+			.set("Authorization", alice.auth);
+		const badByUser = await request(app)
+			.get("/api/messages/not-an-object-id")
+			.set("Authorization", alice.auth);
+		const badDelete = await request(app)
+			.delete("/api/messages/not-an-object-id")
+			.set("Authorization", alice.auth);
+
+		expect(badRead.status).toBe(400);
+		expect(badPin.status).toBe(400);
+		expect(badHistory.status).toBe(400);
+		expect(badByUser.status).toBe(400);
+		expect(badDelete.status).toBe(400);
+
+		const unknownId = new mongoose.Types.ObjectId().toString();
+		const unknownRead = await request(app)
+			.post(`/api/messages/${unknownId}/read`)
+			.set("Authorization", alice.auth);
+		const unknownPin = await request(app)
+			.patch(`/api/messages/${unknownId}/pin`)
+			.set("Authorization", alice.auth);
+
+		expect(unknownRead.status).toBe(404);
+		expect(unknownPin.status).toBe(404);
+	});
+
+	it("rejects oversized text, foreign image URLs and cross-conversation replies", async () => {
+		const alice = await createTestUser({ email: "alice@example.com" });
+		const bob = await createTestUser({ email: "bob@example.com" });
+		const carol = await createTestUser({ email: "carol@example.com" });
+
+		const tooLong = await sendMessage(alice, bob.user._id.toString(), {
+			text: "x".repeat(2001),
+		});
+		expect(tooLong.status).toBe(400);
+
+		const foreignImage = await sendMessage(alice, bob.user._id.toString(), {
+			text: "look at this",
+			image: "https://evil.example/tracking-pixel.png",
+		});
+		expect(foreignImage.status).toBe(400);
+		expect(await Message.countDocuments({ image: { $ne: "" } })).toBe(0);
+
+		// A genuinely hosted Cloudinary asset from the right folder is accepted.
+		const validImage = await sendMessage(alice, bob.user._id.toString(), {
+			text: "our upload",
+			image:
+				"https://res.cloudinary.com/test-cloud/image/upload/v1700000000/threadx/messages/pic.png",
+		});
+		expect(validImage.status).toBe(201);
+
+		// Replies must point at a message in the same conversation.
+		const aliceBobMessageId = validImage.body.data._id as string;
+		const carolToBob = await sendMessage(carol, bob.user._id.toString(), {
+			text: "Another thread",
+		});
+		const carolConversationId = carolToBob.body.data.conversationId as string;
+
+		const crossReply = await sendMessage(carol, bob.user._id.toString(), {
+			conversationId: carolConversationId,
+			text: "wrong reply",
+			replyTo: aliceBobMessageId,
+		});
+		expect(crossReply.status).toBe(400);
+		expect(crossReply.body.message).toBe("Invalid reply target");
+
+		const validReply = await sendMessage(carol, bob.user._id.toString(), {
+			conversationId: carolConversationId,
+			text: "Replying properly",
+			replyTo: carolToBob.body.data._id as string,
+		});
+		expect(validReply.status).toBe(201);
+		expect(validReply.body.data.replyTo.text).toBe("Another thread");
+	});
+
+	it("treats regex metacharacters in contact search literally", async () => {
+		const alice = await createTestUser({
+			firstName: "Alice",
+			email: "alice@example.com",
+		});
+		await createTestUser({ firstName: "Bob", email: "bob@example.com" });
+
+		const injection = await request(app)
+			.get("/api/messages/contacts?search=.*")
+			.set("Authorization", alice.auth);
+
+		expect(injection.status).toBe(200);
+		expect(injection.body.data.contacts).toHaveLength(0);
+	});
+});

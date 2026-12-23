@@ -1,4 +1,4 @@
-import { axiosInstance } from "@/config/axios";
+import { uploadImageToCloudinary } from "@/utils/cloudinaryUpload";
 import { useAuthStore } from "@/store/useAuthStore";
 import useChatStore from "@/store/useChatStore";
 import type { ErrorResponse } from "@/types/auth";
@@ -118,27 +118,11 @@ const CreateGroupModal = ({ isOpen, onClose }: CreateGroupModalProps) => {
 
 		setIsUploading(true);
 		try {
-			const { data } = await axiosInstance.get(
+			const url = await uploadImageToCloudinary(
 				"/messages/upload-group-avatar-signature",
+				file,
 			);
-			const { timestamp, signature, cloudName, apiKey, folder } = data;
-
-			const formData = new FormData();
-			formData.append("file", file);
-			formData.append("timestamp", String(timestamp));
-			formData.append("signature", signature);
-			formData.append("api_key", apiKey);
-			formData.append("folder", folder);
-
-			const cloudinaryRes = await fetch(
-				`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
-				{ method: "POST", body: formData },
-			);
-
-			if (!cloudinaryRes.ok) throw new Error("Failed to upload image");
-
-			const cloudinaryData = await cloudinaryRes.json();
-			setGroupAvatar(cloudinaryData.secure_url);
+			setGroupAvatar(url);
 		} catch {
 			toast.error("Failed to upload image");
 		} finally {

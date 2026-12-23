@@ -1,5 +1,5 @@
 import PresenceAvatar from "@/components/chat/PresenceAvatar";
-import { axiosInstance } from "@/config/axios";
+import { uploadImageToCloudinary } from "@/utils/cloudinaryUpload";
 import { useAuthStore } from "@/store/useAuthStore";
 import { formatDate } from "@/utils/helpers";
 import { useRef, useState } from "react";
@@ -38,8 +38,6 @@ const ProfilePane = ({ onBack }: ProfilePaneProps) => {
 		const file = e.target.files?.[0];
 		if (!file) return;
 
-		console.log(file);
-
 		// Validate size (e.g. 5MB max)
 		if (file.size > 5 * 1024 * 1024) {
 			toast.error("Image must be less than 5MB");
@@ -55,25 +53,11 @@ const ProfilePane = ({ onBack }: ProfilePaneProps) => {
 		setSelectedImg(URL.createObjectURL(file));
 
 		try {
-			const { data } = await axiosInstance.get(
+			const secureUrl = await uploadImageToCloudinary(
 				"/auth/upload-profile-signature",
+				file,
 			);
-			const { timestamp, signature, cloudName, apiKey, folder } = data;
-
-			const formData = new FormData();
-			formData.append("file", file);
-			formData.append("timestamp", timestamp);
-			formData.append("signature", signature);
-			formData.append("api_key", apiKey);
-			formData.append("folder", folder);
-
-			const cloudinaryRes = await fetch(
-				`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
-				{ method: "POST", body: formData },
-			);
-			const { secure_url } = await cloudinaryRes.json();
-
-			await updateProfile(secure_url);
+			await updateProfile(secureUrl);
 		} catch {
 			setSelectedImg(user?.picture ?? null); // Revert with null coalescing
 		}
