@@ -1,7 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const API_PORT = Number(process.env.E2E_API_PORT ?? 5055);
-const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 4173);
+// 4321 avoids common dev ports and Windows dynamic-exclusion collisions.
+const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 4321);
 const E2E_MONGODB_URI =
 	process.env.E2E_MONGODB_URI ?? "mongodb://127.0.0.1:27017/threadx-e2e";
 

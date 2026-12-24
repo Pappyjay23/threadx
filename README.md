@@ -128,7 +128,8 @@ flowchart LR
 - **Unread Counts & Mark as Read** – per-conversation unread badges backed by `unreadCount` / `lastReadAt` maps; unread counts are reconciled across all participants when a message is deleted.
 - **Pin Chats** – pin conversations to the top of the chat list (per user).
 - **Real-time Typing Indicators** – live "…is typing" state broadcast to conversation participants.
-- **Online Presence** – connected user IDs pushed to all clients over WebSocket.
+- **Online Presence** – connected user IDs pushed to all clients over WebSocket, accurate across multiple tabs/devices.
+- **Live sync everywhere** – unread counts, read receipts, message deletions, typing state, and group/member changes propagate to every participant's open tabs in real time.
 - **Delete Messages** – senders can delete their own messages; image assets are removed from Cloudinary first.
 - **Chat Deletion (soft-delete)** – deleting a direct chat sets a per-user `hidden` flag; the conversation reappears automatically when a new message arrives. Group deletion (admin only) is a hard delete that purges messages and Cloudinary assets.
 - **Profile Management** – upload a profile picture via signed Cloudinary upload.
@@ -141,7 +142,7 @@ flowchart LR
 - **API readiness / cold-start UX (`frontend/src/store/useServerStatus.ts`)** — the API may be asleep on Render's free tier. A probe polls `GET /health` (7s per-attempt timeout, 2s interval, 120s overall cap) and exposes `unknown → waking → ready | unreachable`. `App` starts the probe and `checkAuth` on mount, but public routes render immediately — the session check waits on the probe instead of blocking the UI. Auth actions await the same probe, so a click while the server is waking simply joins the in-flight probe. `ServerStatusNote` stays hidden during the first 1.5s so warm loads never flash a "waking" message, then shows an elapsed timer or a Retry button. `axiosInstance` has a 30s timeout and distinguishes normalized network/timeout errors from HTTP errors (both raw `AxiosError`s and normalized rejections are handled).
 - **Auth & token rotation (`backend/src/controllers/auth.controller.ts`)** — access JWTs (15m default) are held in memory by the SPA (`frontend/src/config/token.ts`), never in localStorage or a JS-readable cookie; every boot rehydrates the session by calling `POST /auth/refresh` with the `httpOnly` refresh cookie (`Secure` + `SameSite=None` in production, `Strict` in development). Refresh tokens (7d default, separate secret) are stored as SHA-256 hashes with a TTL index (`expireAfterSeconds: 0`) and a `familyId` per login. Each refresh atomically claims the stored token (`findOneAndUpdate` setting `rotatedAt`) so concurrent refreshes have exactly one winner. Replaying a consumed token within a 15s grace window is treated as a concurrent-tab retry (401, session intact); replaying it later is treated as theft and revokes the whole family. Password resets and logout delete session records, and password-reset links are built only from the configured `CLIENT_URL`. Google sign-in uses the authorization-code flow with our custom button: the SPA sends the one-time `code`, the API exchanges it with `OAuth2Client.getToken` (using `GOOGLE_CLIENT_SECRET`, which never reaches the browser) and then verifies the returned ID token via `verifyIdToken({ audience })`, requiring `email_verified`. Mutating requests in production must carry an allowed `Origin`/`Referer` (`originValidator`).
 - **Input validation & error hygiene (`backend/src/schemas/`, `backend/src/utils/validation.utils.ts`)** — Zod schemas validate every auth, message and group payload (message length, reply targets must belong to the same conversation, group sizes/names, ObjectId formats). Invalid ObjectIds return 400 instead of 500, unknown routes return a JSON 404, malformed JSON returns 400, and controllers return generic error messages without leaking `error.message`. Contact search input is regex-escaped and length-capped, and demo accounts can never share a conversation or group with real accounts.
-- **Real-time layer (`backend/src/config/socket.config.ts`)** — Socket.IO authenticates every handshake with the access JWT (cookie or handshake `auth.token`; the SPA sends the in-memory token in the handshake). Online presence is pushed as `getOnlineUsers`; `newMessage` is emitted to each other participant; typing events are scoped to a conversation and broadcast as `typing:update`.
+- **Real-time layer (`backend/src/config/socket.config.ts`)** — Socket.IO authenticates every handshake with a dynamic `auth` callback that reads the SPA's in-memory access token on **every** connect/reconnect; on auth errors the client calls `POST /auth/refresh`, stores the new token and reconnects. Each socket joins a per-user room (`user:<id>`) and presence tracks a `Map<userId, Set<socketId>>`, so multiple tabs/devices all receive events and a user stays online until the last socket closes. `newMessage` is broadcast to every participant's sockets (including the sender's other tabs) with the optimistic `tempId` echoed so the originating tab reconciles without duplicates. Typing events verify conversation membership, are throttled per socket/conversation (start/stop transitions always pass, repeated same-state floods collapse), and broadcast as `typing:update`. Read/unread and lifecycle events keep every client in sync: `unreadUpdate` carries authoritative per-user counts on send/read/delete, `messagesRead` clears badges on the reader's other tabs and notifies the other participant, `messageDeleted` removes a deleted message everywhere, and `chatsChanged` makes affected users refetch their chat list (group create/update/member changes/leave/delete, pin, direct-chat hide).
 - **Optimistic UI & rollback (`frontend/src/store/useChatStore.ts`)** — `sendMessage` appends a `temp-<timestamp>` message, uploads an image (if any) directly to Cloudinary with a server-signed payload, posts the message, then swaps the temp entry for the server document. On failure the temp message is removed and a toast is shown; `deleteMessage` and `togglePin` snapshot state for rollback.
 - **Conversation model (`backend/src/models/conversation.model.ts`)** — one `Conversation` document covers direct and group threads. Per-user `hidden`, `unreadCount`, and `lastReadAt` maps live on the conversation; `User.pinnedChats` stores per-user pins. Message history is cursor-paginated by `_id` (`$lt` cursor, `limit + 1` lookahead) and sorted by `_id` so ObjectId order doubles as chronological order.
 - **Unread reconciliation (`backend/src/utils/conversation.utils.ts`)** — decrementing unread counts on send is race-prone, so deleting a message recounts messages newer than each participant's `lastReadAt` and writes back the exact count.
@@ -186,13 +187,15 @@ flowchart LR
 
 | Event           | Direction       | Description                                      |
 | --------------- | --------------- | ------------------------------------------------ |
-| `getOnlineUsers`| Server → Client | Array of currently online user IDs               |
-| `newMessage`    | Server → Client | Broadcast new message to conversation recipients |
-| `typing:start`  | Client → Server | User started typing in a conversation            |
+| `getOnlineUsers`| Server → Client | Unique IDs of online users (emitted when presence changes) |
+| `newMessage`    | Server → Client | Broadcast to every participant's sockets (sender tabs get `tempId` echo) |
+| `unreadUpdate`  | Server → Client | Authoritative unread count for a conversation (`{ conversationId, count }`) |
+| `messagesRead`  | Server → Client | A participant read a conversation (`{ conversationId, userId, lastReadAt }`) |
+| `messageDeleted`| Server → Client | A message was deleted (`{ messageId, conversationId }`) |
+| `chatsChanged`  | Server → Client | Chat list for this user changed — refetch chats (group/member/pin/delete changes) |
+| `typing:start`  | Client → Server | User started typing in a conversation (members only, throttled) |
 | `typing:stop`   | Client → Server | User stopped typing in a conversation            |
 | `typing:update` | Server → Client | Typing state for a conversation participant      |
-
-> Read receipts (`messagesRead`), unread push updates, and deletion broadcasts are planned for the real-time overhaul — see [Roadmap](#-roadmap).
 
 ## 📁 Project Structure
 
@@ -332,7 +335,7 @@ Three layers, all wired into [CI](.github/workflows/ci.yml):
 
 | Layer | Stack | Command | What it covers |
 | --- | --- | --- | --- |
-| **Backend** (52 tests) | Vitest · Supertest · real MongoDB · `socket.io-client` | `cd backend && npm test` | Auth (signup/login/rotation/replay-after-grace family revocation/concurrent refresh/logout/expiry/password reset/session revocation/Google auth-code exchange + ID-token checks), direct messaging (conversations, unread, read state, pins, cursor pagination, delete reconciliation, soft-delete resurrection), participant checks on read/pin, input validation (length, reply targets, image URLs, ObjectId formats, regex escaping), contacts + demo isolation, group admin lifecycle + demo guardrails, Cloudinary signature/URL helpers, app 404/malformed JSON handling, env parsing, Socket.IO auth/presence/typing/live delivery |
+| **Backend** (56 tests) | Vitest · Supertest · real MongoDB · `socket.io-client` | `cd backend && npm test` | Auth (signup/login/rotation/replay-after-grace family revocation/concurrent refresh/logout/expiry/password reset/session revocation/Google auth-code exchange + ID-token checks), direct messaging (conversations, unread, read state, pins, cursor pagination, delete reconciliation, soft-delete resurrection), participant checks on read/pin, input validation (length, reply targets, image URLs, ObjectId formats, regex escaping), contacts + demo isolation, group admin lifecycle + demo guardrails, Cloudinary signature/URL helpers, app 404/malformed JSON handling, env parsing, Socket.IO auth/presence/multi-tab fan-out/sender echo/typing membership + throttling/unread/read receipts/message deletion/chatsChanged broadcasts |
 | **Frontend** (21 tests) | Vitest · Testing Library · jsdom | `cd frontend && npm test` | Axios in-memory bearer token + refresh single-flight + `auth:logout` on definitive rejection + no logout on network errors, error helpers, readiness probe state machine (fake timers), optimistic send/pin rollback, history-load race protection, `ServerStatusNote`, `DemoBanner` |
 | **E2E** (4 tests) | Playwright (Chromium) | `cd frontend && npm run test:e2e` | One-click demo → seeded workspace, optimistic send, **two-browser real-time delivery** between demo and Ada, Exit demo flow |
 
@@ -343,7 +346,7 @@ docker run -d --name threadx-mongo -p 27017:27017 mongo:7
 cd backend && npm test
 ```
 
-**E2E tests** are self-contained: Playwright's `webServer` config boots the API (`npm run start:e2e`, which force-reseeds the demo workspace in a separate `threadx-e2e` database) and the Vite dev server on `:4173`, then runs the specs. Just make sure MongoDB is running and install Chromium once:
+**E2E tests** are self-contained: Playwright's `webServer` config boots the API (`npm run start:e2e`, which force-reseeds the demo workspace in a separate `threadx-e2e` database) and the Vite dev server on `:4321` (override with `E2E_WEB_PORT`), then runs the specs. Just make sure MongoDB is running and install Chromium once:
 
 ```bash
 cd frontend
@@ -353,15 +356,14 @@ npm run test:e2e
 
 **Screenshots:** `cd frontend && npm run screenshots` boots the same seeded stack and writes `docs/screenshots/{landing,login,dashboard,group-chat}.png` for the README.
 
-**CI (`.github/workflows/ci.yml`):** on pushes to `main`/`revamp/**` and on every pull request, GitHub Actions runs four jobs — backend (lint → typecheck → 52 tests with a MongoDB service container → build), frontend (lint → typecheck → 21 tests → production build), E2E (Playwright with a MongoDB service container, uploading the report on failure), and a backend Docker image build.
+**CI (`.github/workflows/ci.yml`):** on pushes to `main`/`revamp/**` and on every pull request, GitHub Actions runs four jobs — backend (lint → typecheck → 56 tests with a MongoDB service container → build), frontend (lint → typecheck → 21 tests → production build), E2E (Playwright with a MongoDB service container, uploading the report on failure), and a backend Docker image build.
 
 ## 🗺 Roadmap
 
 This repository is being actively hardened on the `revamp/portfolio` branch:
 
-- **Real-time overhaul** — multi-tab/multi-device socket presence, room-based broadcasts, socket re-auth, read receipts and deletion/group broadcasts.
 - **Account hardening** — email verification before password login (closes the remaining Google-linking pre-hijack window) and breach-checked password hints.
-- **Frontend state** — TanStack Query for server-state caching and optimistic mutations; Zustand reserved for UI/socket state.
+- **Frontend state** — migrate the remaining server state in `useChatStore` (chats, contacts, messages) onto TanStack Query for declarative caching and optimistic mutations, leaving Zustand responsible for UI and socket state (next up).
 - **Operations** — structured logging, `/ready` probe, graceful shutdown, docker-compose for local development.
 
 ## Credits ✍
