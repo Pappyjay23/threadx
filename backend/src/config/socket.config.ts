@@ -67,95 +67,135 @@ io.use((socket, next) => {
 	socketAuthMiddleware(socket as any, next as any).catch(next);
 });
 
-const userSocketMap: Record<string, string> = {}; // { userId: socketId }
+/**
+ * Multi-socket presence: a user may be connected from several tabs/devices.
+ * Every socket joins a per-user room so events reach all of that user's
+ * sockets, and presence is only cleared when the last socket disconnects.
+ */
+const userSockets = new Map<string, Set<string>>();
+const userRoom = (userId: string) => `user:${userId}`;
 
-export const getReceiverSocketId = (userId: string): string | undefined =>
-	userSocketMap[userId];
+export const getOnlineUserIds = (): string[] => Array.from(userSockets.keys());
+
+const broadcastOnlineUsers = () => {
+	io.emit("getOnlineUsers", getOnlineUserIds());
+};
+
+/** Emits an event to every active socket of the given user. */
+export const emitToUser = (
+	userId: string,
+	event: string,
+	payload: unknown,
+): void => {
+	io.to(userRoom(userId)).emit(event, payload);
+};
+
+/** Emits an event to every active socket of each user (deduplicated). */
+export const emitToUsers = (
+	userIds: string[],
+	event: string,
+	payload: unknown,
+): void => {
+	for (const userId of new Set(userIds)) {
+		emitToUser(userId, event, payload);
+	}
+};
+
+const TYPING_THROTTLE_MS = 250;
+const typingThrottle = new Map<string, { isTyping: boolean; at: number }>();
+
+const broadcastTyping = async (
+	socket: AuthenticatedSocket,
+	conversationId: unknown,
+	isTyping: boolean,
+) => {
+	if (typeof conversationId !== "string" || !conversationId) return;
+	const userId = socket.userId!;
+
+	// Collapse floods of the *same* state per socket + conversation, while
+	// always letting start/stop transitions through (so a quick "type then
+	// send" never leaves a stale typing indicator).
+	const key = `${socket.id}:${conversationId}`;
+	const now = Date.now();
+	const last = typingThrottle.get(key);
+	if (last && last.isTyping === isTyping && now - last.at < TYPING_THROTTLE_MS) {
+		return;
+	}
+	typingThrottle.set(key, { isTyping, at: now });
+	if (typingThrottle.size > 10_000) typingThrottle.clear();
+
+	try {
+		const conversation = await Conversation.findById(conversationId)
+			.select("participants")
+			.lean();
+		if (!conversation) return;
+
+		// Only participants may broadcast typing state for a conversation.
+		const isParticipant = conversation.participants.some(
+			(participant) => participant.toString() === userId,
+		);
+		if (!isParticipant) return;
+
+		const senderName = `${socket.user.firstName}${socket.user.lastName ? ` ${socket.user.lastName}` : ""}`;
+
+		for (const participant of conversation.participants) {
+			const participantId = participant.toString();
+			if (participantId !== userId) {
+				emitToUser(participantId, "typing:update", {
+					conversationId,
+					isTyping,
+					senderId: userId,
+					senderName,
+				});
+			}
+		}
+	} catch (error) {
+		console.error("Error broadcasting typing state:", error);
+	}
+};
 
 io.on("connection", (socket: AuthenticatedSocket) => {
-	console.log(
-		`A user connected: ${socket.user.firstName} ${socket.user.lastName} (${socket.user._id})`,
-	);
-
 	const userId = socket.userId!;
-	if (userId) {
-		userSocketMap[userId] = socket.id;
+	if (!userId) {
+		socket.disconnect(true);
+		return;
 	}
 
-	// Used to send events to all connected clients
-	io.emit("getOnlineUsers", Object.keys(userSocketMap));
+	let sockets = userSockets.get(userId);
+	const cameOnline = !sockets;
+	if (!sockets) {
+		sockets = new Set<string>();
+		userSockets.set(userId, sockets);
+	}
+	sockets.add(socket.id);
+	socket.join(userRoom(userId));
 
-	socket.on("disconnect", () => {
-		console.log(
-			`A user disconnected: ${socket.user.firstName} ${socket.user.lastName} (${socket.user._id})`,
-		);
+	if (cameOnline) {
+		broadcastOnlineUsers();
+	}
 
-		delete userSocketMap[userId];
-		io.emit("getOnlineUsers", Object.keys(userSocketMap));
+	socket.on("typing:start", ({ conversationId }: { conversationId?: string }) => {
+		void broadcastTyping(socket, conversationId, true);
 	});
 
-	// Updated typing handlers to use conversationId and broadcast to all participants
-	socket.on(
-		"typing:start",
-		async ({ conversationId }: { conversationId: string }) => {
-			if (!conversationId) return;
+	socket.on("typing:stop", ({ conversationId }: { conversationId?: string }) => {
+		void broadcastTyping(socket, conversationId, false);
+	});
 
-			try {
-				const conversation = await Conversation.findById(conversationId);
-				if (!conversation) return;
-
-				const senderName = `${socket.user.firstName}${socket.user.lastName ? ` ${socket.user.lastName}` : ""}`;
-
-				conversation.participants.forEach((participantId) => {
-					const participantIdStr = participantId.toString();
-					if (participantIdStr !== userId) {
-						const socketId = getReceiverSocketId(participantIdStr);
-						if (socketId) {
-							io.to(socketId).emit("typing:update", {
-								conversationId,
-								isTyping: true,
-								senderId: userId,
-								senderName,
-							});
-						}
-					}
-				});
-			} catch (error) {
-				console.error("Error in typing:start:", error);
+	socket.on("disconnect", () => {
+		const currentSockets = userSockets.get(userId);
+		if (currentSockets) {
+			currentSockets.delete(socket.id);
+			if (currentSockets.size === 0) {
+				userSockets.delete(userId);
+				broadcastOnlineUsers();
 			}
-		},
-	);
+		}
 
-	socket.on(
-		"typing:stop",
-		async ({ conversationId }: { conversationId: string }) => {
-			if (!conversationId) return;
-
-			try {
-				const conversation = await Conversation.findById(conversationId);
-				if (!conversation) return;
-
-				const senderName = `${socket.user.firstName}${socket.user.lastName ? ` ${socket.user.lastName}` : ""}`;
-
-				conversation.participants.forEach((participantId) => {
-					const participantIdStr = participantId.toString();
-					if (participantIdStr !== userId) {
-						const socketId = getReceiverSocketId(participantIdStr);
-						if (socketId) {
-							io.to(socketId).emit("typing:update", {
-								conversationId,
-								isTyping: false,
-								senderId: userId,
-								senderName,
-							});
-						}
-					}
-				});
-			} catch (error) {
-				console.error("Error in typing:stop:", error);
-			}
-		},
-	);
+		for (const key of typingThrottle.keys()) {
+			if (key.startsWith(`${socket.id}:`)) typingThrottle.delete(key);
+		}
+	});
 });
 
 export { app, io, server };

@@ -187,44 +187,53 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
 	connectSocket: () => {
 		const { user } = get();
-		if (!user || get().socket?.connected) return;
+		if (!user) return;
 
-		const token = getAccessToken();
+		// Reuse a healthy socket; replace a dead one instead of leaking it.
+		const existing = get().socket;
+		if (existing) {
+			if (existing.connected) return;
+			existing.removeAllListeners();
+			existing.disconnect();
+		}
 
 		const socket = io(BASE_URL, {
 			withCredentials: true,
-			auth: {
-				token: token,
-			},
+			// Read the token at every handshake/reconnect attempt, so a token
+			// refreshed by the Axios interceptor is picked up automatically.
+			auth: (cb) => cb({ token: getAccessToken() ?? "" }),
 			transports: ["websocket", "polling"],
 		});
 
 		socket.on("connect", () => {
-			console.log("Socket connected successfully with ID:", socket.id);
 			useChatStore.getState().initGlobalSubscriptions();
 		});
 
-		// Handle Reconnection Auth Errors with Socket
+		// Re-authenticate with a fresh access token before reconnecting.
 		socket.on("connect_error", async (err) => {
 			if (
 				err.message === "Unauthorized - Authentication failed" ||
 				err.message === "Unauthorized - No Token Provided"
 			) {
-				console.log(
-					"Socket auth failed, attempting to refresh token via axios...",
-				);
-
 				socket.disconnect();
 
 				try {
-					await axiosInstance.get("/auth/refresh");
-
+					// POST /auth/refresh rotates the httpOnly refresh cookie.
+					const { accessToken } = await authApi.refresh();
+					setAccessToken(accessToken);
+					// The dynamic auth callback reads the new token on connect.
 					socket.connect();
-				} catch {
-					const { logout } = get();
-
-					console.log("Session expired, redirecting to login.");
-					logout();
+				} catch (error) {
+					const status = getErrorStatus(error);
+					if (status === 401 || status === 403) {
+						const { logout } = get();
+						void logout();
+					} else {
+						console.error(
+							"Socket re-authentication failed:",
+							(error as ErrorResponse)?.message ?? error,
+						);
+					}
 				}
 			} else {
 				console.error("Socket connection error:", err.message);
@@ -241,9 +250,10 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
 	disconnectSocket: () => {
 		const { socket } = get();
-		if (socket?.connected) {
+		if (socket) {
+			socket.removeAllListeners();
 			socket.disconnect();
-			set({ socket: null });
 		}
+		set({ socket: null, onlineUsers: [] });
 	},
 }));

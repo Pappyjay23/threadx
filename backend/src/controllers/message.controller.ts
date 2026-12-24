@@ -9,7 +9,7 @@ import {
 	sendErrorResponse,
 	sendSuccessResponse,
 } from "../utils/response.utils.js";
-import { getReceiverSocketId, io } from "../config/socket.config.js";
+import { emitToUser, emitToUsers } from "../config/socket.config.js";
 import { reconcileUnreadCount } from "../utils/conversation.utils.js";
 import {
 	CLOUDINARY_FOLDERS,
@@ -466,7 +466,7 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 				parsed.error.issues[0]?.message ?? "Invalid message payload",
 			);
 		}
-		const { text, image, conversationId, replyTo } = parsed.data;
+		const { text, image, conversationId, replyTo, clientId } = parsed.data;
 
 		if (image && !isCloudinaryUrlForFolder(image, CLOUDINARY_FOLDERS.messages)) {
 			return sendErrorResponse(
@@ -569,13 +569,17 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 			}
 		});
 
-		await Conversation.findByIdAndUpdate(conversation._id, {
-			$set: { lastMessageAt: new Date() },
-			$inc: unreadUpdates,
-			$unset: Object.fromEntries(
-				conversation.participants.map((p) => [`hidden.${p.toString()}`, ""]),
-			),
-		});
+		const updatedConversation = await Conversation.findByIdAndUpdate(
+			conversation._id,
+			{
+				$set: { lastMessageAt: new Date() },
+				$inc: unreadUpdates,
+				$unset: Object.fromEntries(
+					conversation.participants.map((p) => [`hidden.${p.toString()}`, ""]),
+				),
+			},
+			{ returnDocument: "after" },
+		);
 
 		const populatedMessage = await Message.findById((message as any)._id)
 			.populate("senderId", "firstName lastName picture")
@@ -586,15 +590,23 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 
 		if (!populatedMessage) throw new Error("Failed to fetch populated message");
 
-		conversation.participants.forEach((p) => {
-			const pId = p.toString();
-			if (pId !== loggedInUserId) {
-				const socketId = getReceiverSocketId(pId);
-				if (socketId) {
-					io.to(socketId).emit("newMessage", populatedMessage);
-				}
-			}
+		const participantIds = conversation.participants.map((p) => p.toString());
+		const conversationIdStr = conversation._id.toString();
+
+		// Broadcast to every participant's sockets (including the sender's other
+		// tabs); `tempId` lets the originating tab reconcile its optimistic entry.
+		emitToUsers(participantIds, "newMessage", {
+			...populatedMessage.toObject(),
+			tempId: clientId ?? null,
 		});
+
+		for (const participantId of participantIds) {
+			if (participantId === loggedInUserId) continue;
+			emitToUser(participantId, "unreadUpdate", {
+				conversationId: conversationIdStr,
+				count: updatedConversation?.unreadCount?.get(participantId) ?? 0,
+			});
+		}
 
 		sendSuccessResponse(
 			res,
@@ -634,12 +646,34 @@ export const markAsRead = async (req: AuthRequest, res: Response) => {
 			return sendErrorResponse(res, 403, "Forbidden — not a participant");
 		}
 
-		await Conversation.findByIdAndUpdate(conversationId, {
-			$set: {
-				[`lastReadAt.${loggedInUserId}`]: new Date(),
-				[`unreadCount.${loggedInUserId}`]: 0,
+		const readAt = new Date();
+		const updatedConversation = await Conversation.findByIdAndUpdate(
+			conversationId,
+			{
+				$set: {
+					[`lastReadAt.${loggedInUserId}`]: readAt,
+					[`unreadCount.${loggedInUserId}`]: 0,
+				},
 			},
+			{ returnDocument: "after" },
+		);
+
+		const participantIds = conversation.participants.map((p) => p.toString());
+		// Sync the reader's other tabs and let everyone else clear receipts.
+		emitToUser(loggedInUserId, "unreadUpdate", {
+			conversationId,
+			count: 0,
 		});
+		emitToUsers(
+			participantIds.filter((participantId) => participantId !== loggedInUserId),
+			"messagesRead",
+			{
+				conversationId,
+				userId: loggedInUserId,
+				lastReadAt:
+					updatedConversation?.lastReadAt?.get(loggedInUserId) ?? readAt,
+			},
+		);
 
 		sendSuccessResponse(res, 200, "Messages marked as read");
 	} catch (error) {
@@ -705,6 +739,8 @@ export const createGroup = async (req: AuthRequest, res: Response) => {
 			lastMessageAt: new Date(),
 		});
 
+		emitToUsers(allParticipants, "chatsChanged", {});
+
 		sendSuccessResponse(res, 201, "Group created successfully", conversation);
 	} catch (error) {
 		console.log("Error in createGroup:", error);
@@ -749,6 +785,12 @@ export const updateGroup = async (req: AuthRequest, res: Response) => {
 		if (name) group.name = name;
 		if (groupAvatar) group.groupAvatar = groupAvatar;
 		await group.save();
+
+		emitToUsers(
+			group.participants.map((participant) => participant.toString()),
+			"chatsChanged",
+			{},
+		);
 
 		sendSuccessResponse(res, 200, "Group updated successfully", group);
 	} catch (error) {
@@ -820,6 +862,12 @@ export const addMembers = async (req: AuthRequest, res: Response) => {
 		];
 		await group.save();
 
+		emitToUsers(
+			group.participants.map((participant) => participant.toString()),
+			"chatsChanged",
+			{},
+		);
+
 		sendSuccessResponse(res, 200, "Members added successfully", group);
 	} catch (error) {
 		console.log("Error in addMembers:", error);
@@ -861,6 +909,12 @@ export const removeMember = async (req: AuthRequest, res: Response) => {
 		);
 		await group.save();
 
+		emitToUsers(
+			[...group.participants.map((p) => p.toString()), userId],
+			"chatsChanged",
+			{},
+		);
+
 		sendSuccessResponse(res, 200, "Member removed successfully", group);
 	} catch (error) {
 		console.log("Error in removeMember:", error);
@@ -893,6 +947,15 @@ export const leaveGroup = async (req: AuthRequest, res: Response) => {
 			(p) => p.toString() !== loggedInUserId,
 		);
 		await group.save();
+
+		emitToUsers(
+			[
+				...group.participants.map((p) => p.toString()),
+				loggedInUserId,
+			],
+			"chatsChanged",
+			{},
+		);
 
 		sendSuccessResponse(res, 200, "Left group successfully");
 	} catch (error) {
@@ -939,6 +1002,12 @@ export const deleteGroup = async (req: AuthRequest, res: Response) => {
 
 		// Delete the conversation itself
 		await Conversation.findByIdAndDelete(id);
+
+		emitToUsers(
+			group.participants.map((participant) => participant.toString()),
+			"chatsChanged",
+			{},
+		);
 
 		sendSuccessResponse(res, 200, "Group deleted successfully");
 	} catch (error) {
@@ -988,6 +1057,9 @@ export const deleteDirectChat = async (req: AuthRequest, res: Response) => {
 		await User.findByIdAndUpdate(loggedInUserId, {
 			$pull: { pinnedChats: new mongoose.Types.ObjectId(conversationId) },
 		});
+
+		// Keep the user's other tabs in sync (hide is per-user).
+		emitToUser(loggedInUserId, "chatsChanged", {});
 
 		sendSuccessResponse(res, 200, "Chat deleted successfully");
 	} catch (error) {
@@ -1041,10 +1113,21 @@ export const deleteMessage = async (req: AuthRequest, res: Response) => {
 
 		// Reconcile unread counts for ALL participants in the conversation
 		if (participants.length > 0) {
-			await Promise.all(
-				participants.map((pId) => reconcileUnreadCount(conversationId, pId)),
+			const counts = await Promise.all(
+				participants.map(async (pId) => ({
+					pId,
+					count: await reconcileUnreadCount(conversationId, pId),
+				})),
 			);
+			for (const { pId, count } of counts) {
+				emitToUser(pId, "unreadUpdate", { conversationId, count });
+			}
 		}
+
+		emitToUsers(participants, "messageDeleted", {
+			messageId,
+			conversationId,
+		});
 
 		sendSuccessResponse(res, 200, "Message deleted successfully", null);
 	} catch (error) {
@@ -1103,6 +1186,8 @@ export const pinChat = async (req: AuthRequest, res: Response) => {
 				{ returnDocument: "after" },
 			);
 		}
+
+		emitToUser(loggedInUserId, "chatsChanged", {});
 
 		sendSuccessResponse(res, 200, isPinned ? "Chat unpinned" : "Chat pinned", {
 			pinnedChats: updatedUser?.pinnedChats || [],

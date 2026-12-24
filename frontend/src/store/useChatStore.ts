@@ -262,6 +262,7 @@ const useChatStore = create<ChatState>((set, get) => ({
 				...messageData,
 				conversationId: selectedChat.id,
 				replyTo: replyingTo?._id,
+				clientId: tempId,
 				image: imageUrl ?? undefined,
 			});
 
@@ -485,6 +486,8 @@ const useChatStore = create<ChatState>((set, get) => ({
 		socket.off("typing:update");
 		socket.off("unreadUpdate");
 		socket.off("messagesRead");
+		socket.off("messageDeleted");
+		socket.off("chatsChanged");
 		socket.off("newMessage");
 
 		socket.on(
@@ -523,17 +526,90 @@ const useChatStore = create<ChatState>((set, get) => ({
 			}) => {
 				set((state) => ({
 					chats: state.chats.map((chat) =>
-						chat.id === conversationId ? { ...chat, unread: count } : chat,
+						chat.id === conversationId
+							? {
+									...chat,
+									// The server count is authoritative; don't flash a badge on
+									// the conversation currently being read.
+									unread:
+										state.selectedChat?.id === chat.id && count > 0
+											? chat.unread
+											: count,
+								}
+							: chat,
 					),
 				}));
 			},
 		);
 
-		socket.on("messagesRead", () => {
-			// Optional: handle "seen" status
+		socket.on(
+			"messagesRead",
+			({
+				conversationId,
+				userId,
+			}: {
+				conversationId: string;
+				userId: string;
+				lastReadAt?: string;
+			}) => {
+				// Reading on another device/tab clears the badge here too.
+				if (userId !== useAuthStore.getState().user?._id) return;
+				set((state) => ({
+					chats: state.chats.map((chat) =>
+						chat.id === conversationId ? { ...chat, unread: 0 } : chat,
+					),
+				}));
+			},
+		);
+
+		socket.on(
+			"messageDeleted",
+			({
+				messageId,
+				conversationId,
+			}: {
+				messageId: string;
+				conversationId: string;
+			}) => {
+				set((state) => ({
+					messages:
+						state.activeChatId === conversationId ||
+						state.selectedChat?.id === conversationId
+							? state.messages.filter((message) => message._id !== messageId)
+							: state.messages,
+				}));
+				// Refresh previews in case the deleted message was the latest one.
+				void get().getChatPartners("");
+			},
+		);
+
+		socket.on("chatsChanged", async () => {
+			const state = get();
+			const selected = state.selectedChat;
+			const existedBefore = selected
+				? state.chats.some((chat) => chat.id === selected.id)
+				: false;
+
+			const chats = await state.getChatPartners("");
+			if (!chats) return;
+
+			if (selected) {
+				const refreshed = chats.find((chat) => chat.id === selected.id);
+				if (refreshed) {
+					set({ selectedChat: refreshed });
+				} else if (existedBefore) {
+					// The open group was deleted or we were removed from it.
+					set({
+						selectedChat: null,
+						activeChatId: undefined,
+						messages: [],
+					});
+				}
+			}
 		});
 
-		// Global newMessage handler: updates chat list (not the active conversation's messages)
+		// Global newMessage handler: keeps the chat list fresh and appends to the
+		// active conversation (including our own messages echoed from other tabs).
 		socket.on("newMessage", (message: Message) => {
 			const state = get();
 			const currentUser = useAuthStore.getState().user;
@@ -541,42 +617,58 @@ const useChatStore = create<ChatState>((set, get) => ({
 				typeof message.senderId === "string"
 					? message.senderId
 					: (message.senderId as { _id: string })._id;
+			const isOwnMessage = senderId === currentUser?._id;
 
-			// Ignore own messages (already handled by optimistic update)
-			if (senderId === currentUser?._id) return;
-
-			// Check if this conversation is in our chats list
 			const existingChat = state.chats.find(
 				(c) => c.id === message.conversationId,
 			);
 
 			if (!existingChat) {
-				// New conversation — refresh the list
-				state.getChatPartners("");
+				// New conversation — refresh the list (also picks up the preview).
+				void state.getChatPartners("");
 				return;
 			}
 
-			// If this is the currently active chat, add message to messages array
-			if (
+			const isActiveChat =
 				state.selectedChat?.id === message.conversationId ||
-				state.activeChatId === message.conversationId
-			) {
-				set((s) => ({
-					messages: [
-						...s.messages.filter((m) => m._id !== message._id),
-						message,
-					],
-				}));
+				state.activeChatId === message.conversationId;
 
-				// Play sound
-				if (state.isSoundEnabled) {
+			if (isActiveChat) {
+				set((s) => {
+					if (s.messages.some((existing) => existing._id === message._id)) {
+						return s;
+					}
+
+					// Own echo: swap the optimistic temp entry for the server copy.
+					if (
+						isOwnMessage &&
+						message.tempId &&
+						s.messages.some((existing) => existing._id === message.tempId)
+					) {
+						return {
+							messages: s.messages.map((existing) =>
+								existing._id === message.tempId ? message : existing,
+							),
+						};
+					}
+
+					return {
+						messages: [
+							...s.messages.filter((existing) => existing._id !== message._id),
+							message,
+						],
+					};
+				});
+
+				if (!isOwnMessage && state.isSoundEnabled) {
 					const notificationSound = new Audio("/sounds/notification.mp3");
 					notificationSound.currentTime = 0;
 					notificationSound.play().catch(() => {});
 				}
 			}
 
-			// Update chat list with latest message info
+			// Update chat list preview/time. Unread counts come from the server's
+			// authoritative unreadUpdate event.
 			set((s) => ({
 				chats: s.chats.map((c) =>
 					c.id === message.conversationId
@@ -588,7 +680,6 @@ const useChatStore = create<ChatState>((set, get) => ({
 									minute: "2-digit",
 								}),
 								lastUpdatedTimestamp: Date.now(),
-								unread: s.selectedChat?.id === c.id ? c.unread : c.unread + 1,
 							}
 						: c,
 				),
@@ -606,6 +697,9 @@ const useChatStore = create<ChatState>((set, get) => ({
 			socket.off("typing:update");
 			socket.off("unreadUpdate");
 			socket.off("messagesRead");
+			socket.off("messageDeleted");
+			socket.off("chatsChanged");
+			socket.off("newMessage");
 		}
 	},
 }));

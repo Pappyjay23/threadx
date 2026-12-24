@@ -11,6 +11,9 @@ export const sendMessageSchema = z
 		image: z.string().optional(),
 		conversationId: objectIdSchema.optional(),
 		replyTo: objectIdSchema.optional(),
+		// Client-generated optimistic id, echoed back on newMessage so the
+		// sending tab and its other tabs can reconcile without duplicates.
+		clientId: z.string().max(80).optional(),
 	})
 	.refine((data) => Boolean(data.text?.trim()) || Boolean(data.image), {
 		message: "Text or image is required.",

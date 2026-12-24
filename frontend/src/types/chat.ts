@@ -45,6 +45,8 @@ export type Message = {
 	replyTo?: Message;
 	text?: string;
 	image?: string;
+	/** Echoed on socket events for optimistic reconciliation (never persisted). */
+	tempId?: string | null;
 	createdAt: string;
 	updatedAt: string;
 };
