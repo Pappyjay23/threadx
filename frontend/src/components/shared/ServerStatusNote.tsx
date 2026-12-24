@@ -76,15 +76,15 @@ const ServerStatusNote = ({ className = "" }: ServerStatusNoteProps) => {
 					</span>
 					<span>
 						Waking the demo server — free-tier hosting sleeps when idle. First
-						load can take up to a minute or two.
+						load usually takes about a minute.
 					</span>
 				</span>
 			) : (
 				<span className='flex items-center gap-2'>
 					<FiWifiOff className='shrink-0 text-red-400/80' />
 					<span>
-						{error ?? "Couldn't reach the demo server."} Check your connection
-						and try again.
+						{error ??
+							"Couldn't reach the demo server. Check your connection and try again."}
 					</span>
 				</span>
 			)}

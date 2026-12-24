@@ -52,14 +52,16 @@ describe("ServerStatusNote", () => {
 		const retry = vi.fn().mockResolvedValue(false);
 		useServerStatus.setState({
 			status: "unreachable",
-			error: "The demo server did not wake up in time.",
+			error:
+				"The demo API is updating or unavailable right now. Try again shortly.",
 			retry,
 		});
 		render(<ServerStatusNote />);
 
-		expect(screen.getByRole("status")).toHaveTextContent(
-			/did not wake up in time/i,
-		);
+		const note = screen.getByRole("status");
+		expect(note).toHaveTextContent(/updating or unavailable/i);
+		// The probe now provides the full, specific message.
+		expect(note).not.toHaveTextContent(/check your connection/i);
 
 		await act(async () => {
 			fireEvent.click(screen.getByRole("button", { name: /retry/i }));

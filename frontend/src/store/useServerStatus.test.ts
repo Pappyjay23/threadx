@@ -14,8 +14,16 @@ const resetStore = () =>
 		error: null,
 	});
 
+const setOnline = (online: boolean) => {
+	Object.defineProperty(window.navigator, "onLine", {
+		configurable: true,
+		value: online,
+	});
+};
+
 beforeEach(() => {
 	resetStore();
+	setOnline(true);
 	vi.useFakeTimers();
 });
 
@@ -25,10 +33,43 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-const okResponse = { ok: true, body: null } as unknown as Response;
+const jsonResponse = (
+	status = 200,
+	body: unknown = { status: "ok", database: "connected" },
+): Response =>
+	({
+		ok: status >= 200 && status < 300,
+		status,
+		headers: {
+			get: (name: string) =>
+				name.toLowerCase() === "content-type"
+					? "application/json; charset=utf-8"
+					: null,
+		},
+		json: async () => body,
+		body: null,
+	}) as unknown as Response;
+
+const htmlResponse = (status = 200): Response =>
+	({
+		ok: status >= 200 && status < 300,
+		status,
+		headers: {
+			get: (name: string) =>
+				name.toLowerCase() === "content-type"
+					? "text/html; charset=utf-8"
+					: null,
+		},
+		json: async () => {
+			throw new Error("Unexpected HTML");
+		},
+		body: null,
+	}) as unknown as Response;
+
+const okResponse = jsonResponse();
 
 describe("useServerStatus probe", () => {
-	it("becomes ready on the first successful health check", async () => {
+	it("becomes ready on the first successful /ready check", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(okResponse);
 		vi.stubGlobal("fetch", fetchMock);
 
@@ -39,12 +80,21 @@ describe("useServerStatus probe", () => {
 		expect(useServerStatus.getState().status).toBe("ready");
 		expect(useServerStatus.getState().attempts).toBe(1);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
+		// Must not probe /health: EasyPrivacy blocks onrender.com/health.
+		expect(fetchMock).toHaveBeenCalledWith(
+			expect.stringMatching(/\/ready$/),
+			expect.objectContaining({
+				cache: "no-store",
+				headers: { Accept: "application/json" },
+			}),
+		);
 	});
 
-	it("stays waking, then resolves once a retry succeeds", async () => {
+	it("keeps waking through loading pages/5xx and resolves when ready arrives", async () => {
 		const fetchMock = vi
 			.fn()
-			.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+			.mockResolvedValueOnce(htmlResponse())
+			.mockResolvedValueOnce(jsonResponse(503, { status: "unavailable" }))
 			.mockResolvedValueOnce(okResponse);
 		vi.stubGlobal("fetch", fetchMock);
 
@@ -54,9 +104,13 @@ describe("useServerStatus probe", () => {
 		expect(useServerStatus.getState().attempts).toBe(1);
 
 		await vi.advanceTimersByTimeAsync(2_000);
+		expect(useServerStatus.getState().status).toBe("waking");
+		expect(useServerStatus.getState().attempts).toBe(2);
+
+		await vi.advanceTimersByTimeAsync(2_000);
 		await expect(probe).resolves.toBe(true);
 		expect(useServerStatus.getState().status).toBe("ready");
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 
 	it("dedupes concurrent callers onto a single in-flight probe", async () => {
@@ -81,10 +135,49 @@ describe("useServerStatus probe", () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
-	it("times out to unreachable, then retries successfully on demand", async () => {
+	it("fails fast when requests are blocked/rejected, then retries on demand", async () => {
 		const fetchMock = vi
 			.fn()
 			.mockRejectedValue(new TypeError("Failed to fetch"));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const probe = startServerProbe();
+		await vi.advanceTimersByTimeAsync(10_000);
+
+		await expect(probe).resolves.toBe(false);
+		expect(useServerStatus.getState().status).toBe("unreachable");
+		expect(useServerStatus.getState().error).toMatch(/browser blocker/i);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+
+		fetchMock.mockResolvedValue(okResponse);
+		const retry = useServerStatus.getState().retry();
+		await vi.advanceTimersByTimeAsync(0);
+
+		await expect(retry).resolves.toBe(true);
+		expect(useServerStatus.getState().status).toBe("ready");
+	});
+
+	it("fails fast when /ready is missing or returns a non-JSON error", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValue(jsonResponse(404, { message: "Route not found" }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const probe = startServerProbe();
+		await vi.advanceTimersByTimeAsync(10_000);
+
+		await expect(probe).resolves.toBe(false);
+		expect(useServerStatus.getState().status).toBe("unreachable");
+		expect(useServerStatus.getState().error).toMatch(
+			/updating or unavailable/i,
+		);
+		expect(fetchMock).toHaveBeenCalledTimes(4);
+	});
+
+	it("times out when the API keeps returning 5xx, then retries successfully", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValue(jsonResponse(503, { status: "unavailable" }));
 		vi.stubGlobal("fetch", fetchMock);
 
 		const probe = startServerProbe();
@@ -92,7 +185,9 @@ describe("useServerStatus probe", () => {
 
 		await expect(probe).resolves.toBe(false);
 		expect(useServerStatus.getState().status).toBe("unreachable");
-		expect(useServerStatus.getState().error).toContain("did not wake up");
+		expect(useServerStatus.getState().error).toMatch(
+			/taking longer than expected/i,
+		);
 		expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
 
 		fetchMock.mockResolvedValue(okResponse);
@@ -101,6 +196,20 @@ describe("useServerStatus probe", () => {
 
 		await expect(retry).resolves.toBe(true);
 		expect(useServerStatus.getState().status).toBe("ready");
+	});
+
+	it("fails immediately with an offline message and skips fetching", async () => {
+		setOnline(false);
+		const fetchMock = vi.fn().mockResolvedValue(okResponse);
+		vi.stubGlobal("fetch", fetchMock);
+
+		const probe = startServerProbe();
+		await vi.advanceTimersByTimeAsync(0);
+
+		await expect(probe).resolves.toBe(false);
+		expect(useServerStatus.getState().status).toBe("unreachable");
+		expect(useServerStatus.getState().error).toMatch(/offline/i);
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("markServerUnreachable only downgrades a live ready state", () => {
