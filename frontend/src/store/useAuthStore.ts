@@ -11,7 +11,11 @@ import {
 } from "@/config/axios";
 import { getAccessToken, setAccessToken } from "@/config/token";
 import { io, type Socket } from "socket.io-client";
-import { markServerUnreachable, waitForServer } from "./useServerStatus";
+import {
+	markServerUnreachable,
+	useServerStatus,
+	waitForServer,
+} from "./useServerStatus";
 
 type User = AuthResponse["user"];
 
@@ -22,7 +26,9 @@ const SERVER_UNREACHABLE_MESSAGE =
 const ensureServerAwake = async () => {
 	const ready = await waitForServer();
 	if (!ready) {
-		toast.error(SERVER_UNREACHABLE_MESSAGE);
+		toast.error(
+			useServerStatus.getState().error ?? SERVER_UNREACHABLE_MESSAGE,
+		);
 		throw new Error("SERVER_UNREACHABLE");
 	}
 };

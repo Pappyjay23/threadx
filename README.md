@@ -22,7 +22,7 @@
 
 **Try the real-time features yourself:** open a private/incognito window, sign in as Ada or Tobi, and chat with the Demo account in your normal window. Typing indicators, presence dots, unread counts, and optimistic message sends all flow live between the two sessions.
 
-**Why does the first load pause?** The API runs on Render's free tier, which sleeps after ~15 minutes of inactivity; waking it can take up to a minute or two. ThreadX handles that cold start explicitly: the page renders instantly, a background `/health` probe warms the API while you read, an inline note explains the wait, and every button stays usable — no blank spinners. Demo data is a shared public sandbox that resets automatically via `SEED_DEMO` (see [Demo workspace](#-demo-workspace)). Demo accounts only ever see other demo accounts.
+**Why does the first load pause?** The API runs on Render's free tier, which sleeps after ~15 minutes of inactivity; waking it takes about a minute. ThreadX handles that cold start explicitly: the page renders instantly, a background `/ready` probe wakes the API while you read, an inline note explains the wait with an elapsed timer, and every button stays usable — no blank spinners. Demo data is a shared public sandbox that resets automatically via `SEED_DEMO` (see [Demo workspace](#-demo-workspace)). Demo accounts only ever see other demo accounts.
 
 ## 📸 Snapshots
 
@@ -45,7 +45,7 @@ flowchart LR
   subgraph Browser["Browser — React 19 SPA (Vercel)"]
     UI[Pages & chat UI]
     Store["Zustand UI state + TanStack Query cache"]
-    Ready[API readiness probe<br/>/health · waking → ready]
+    Ready[API readiness probe<br/>/ready · waking → ready]
     Axios[Axios + refresh interceptor]
     SocketClient[Socket.IO client]
     SW[Service worker<br/>app-shell precache]
@@ -120,7 +120,7 @@ flowchart LR
 ## ✨ Key Features
 
 - **One-click public demo** – a pre-seeded workspace (`demo@threadx.app` + three persona accounts) with a self-healing seed that refreshes on boot when stale, plus guardrails that keep demo and real accounts apart.
-- **Free-tier cold-start aware UX** – background `/health` probe (`waking → ready | unreachable`), pages render immediately while the API wakes, buttons show *"Waking the demo server…"*, and a retryable inline note explains the wait.
+- **Free-tier cold-start aware UX** – background `/ready` probe (`waking → ready | unreachable`) that validates the JSON response and distinguishes offline, blocked/network, updating/stale, and slow-wake states, pages render immediately while the API wakes, buttons show *"Waking the demo server…"*, and a retryable inline note explains the wait.
 - **Authentication** – email/password sign-up and login, plus Google sign-in with the custom-styled button when configured: the popup returns a one-time authorization code, the API exchanges it server-side with the client secret and verifies the returned ID token against our client ID and a verified email. Access tokens live in memory only; refresh tokens are rotated on every use, stored as SHA-256 hashes with a TTL index, and delivered as an `httpOnly` cookie.
 - **Refresh-token reuse detection** – every login starts a token family; replaying a consumed refresh token after a short grace window (for concurrent tabs) revokes the entire family.
 - **Forgot / Reset Password** – email-based reset with time-limited, hashed tokens. Responses never reveal whether an email exists, reset links are built only from the configured `CLIENT_URL`, and a completed reset revokes every active session.
@@ -146,7 +146,7 @@ flowchart LR
 
 ## 🧠 Engineering Notes
 
-- **API readiness / cold-start UX (`frontend/src/store/useServerStatus.ts`)** — the API may be asleep on Render's free tier. A probe polls `GET /health` (7s per-attempt timeout, 2s interval, 120s overall cap) and exposes `unknown → waking → ready | unreachable`. `App` starts the probe and `checkAuth` on mount, but public routes render immediately — the session check waits on the probe instead of blocking the UI. Auth actions await the same probe, so a click while the server is waking simply joins the in-flight probe. `ServerStatusNote` stays hidden during the first 1.5s so warm loads never flash a "waking" message, then shows an elapsed timer or a Retry button. `axiosInstance` has a 30s timeout and distinguishes normalized network/timeout errors from HTTP errors (both raw `AxiosError`s and normalized rejections are handled).
+- **API readiness / cold-start UX (`frontend/src/store/useServerStatus.ts`)** — the API may be asleep on Render's free tier. A probe polls `GET /ready` (7s per-attempt timeout, 2s interval, 120s overall cap) and validates `{ status: "ok" }`, exposing `unknown → waking → ready | unreachable`. It deliberately avoids `/health`: the EasyPrivacy filter list — enabled by default in uBlock Origin, AdGuard and Brave Shields — contains `||onrender.com/health`, so browser probes to that path fail with `net::ERR_BLOCKED_BY_CLIENT` before reaching Render (the rest of `/api/*` and `/ready` are unaffected because the rule is path-scoped). Failure modes fail fast instead of waiting two minutes with a misleading "check your connection" message: offline browsers fail immediately, repeated instant network rejections (~4s) report a possible browser blocker, and repeated 404/non-JSON responses (~6s) report an updating/unavailable API; 5xx, timeouts and Render's HTML spin-up page keep polling with the elapsed timer. `window` `online` events automatically restart an unreachable probe. `App` starts the probe and `checkAuth` on mount, but public routes render immediately — the session check waits on the probe instead of blocking the UI. Auth actions await the same probe, so a click while the server is waking simply joins the in-flight probe and resumes automatically once ready. `ServerStatusNote` stays hidden during the first 1.5s so warm loads never flash a "waking" message, then shows an elapsed timer or the exact error with a Retry button. `axiosInstance` has a 30s timeout and distinguishes normalized network/timeout errors from HTTP errors (both raw `AxiosError`s and normalized rejections are handled).
 - **Auth & token rotation (`backend/src/controllers/auth.controller.ts`)** — access JWTs (15m default) are held in memory by the SPA (`frontend/src/config/token.ts`), never in localStorage or a JS-readable cookie; every boot rehydrates the session by calling `POST /auth/refresh` with the `httpOnly` refresh cookie (`Secure` + `SameSite=None` in production, `Strict` in development). Refresh tokens (7d default, separate secret) are stored as SHA-256 hashes with a TTL index (`expireAfterSeconds: 0`) and a `familyId` per login. Each refresh atomically claims the stored token (`findOneAndUpdate` setting `rotatedAt`) so concurrent refreshes have exactly one winner. Replaying a consumed token within a 15s grace window is treated as a concurrent-tab retry (401, session intact); replaying it later is treated as theft and revokes the whole family. Password resets and logout delete session records, and password-reset links are built only from the configured `CLIENT_URL`. Google sign-in uses the authorization-code flow with our custom button: the SPA sends the one-time `code`, the API exchanges it with `OAuth2Client.getToken` (using `GOOGLE_CLIENT_SECRET`, which never reaches the browser) and then verifies the returned ID token via `verifyIdToken({ audience })`, requiring `email_verified`. Mutating requests in production must carry an allowed `Origin`/`Referer` (`originValidator`).
 - **Input validation & error hygiene (`backend/src/schemas/`, `backend/src/utils/validation.utils.ts`)** — Zod schemas validate every auth, message and group payload (message length, reply targets must belong to the same conversation, group sizes/names, ObjectId formats). Invalid ObjectIds return 400 instead of 500, unknown routes return a JSON 404, malformed JSON returns 400, and controllers return generic error messages without leaking `error.message`. Contact search input is regex-escaped and length-capped, and demo accounts can never share a conversation or group with real accounts.
 - **Real-time layer (`backend/src/config/socket.config.ts`)** — Socket.IO authenticates every handshake with a dynamic `auth` callback that reads the SPA's in-memory access token on **every** connect/reconnect; on auth errors the client calls `POST /auth/refresh`, stores the new token and reconnects. Each socket joins a per-user room (`user:<id>`) and presence tracks a `Map<userId, Set<socketId>>`, so multiple tabs/devices all receive events and a user stays online until the last socket closes. `newMessage` is broadcast to every participant's sockets (including the sender's other tabs) with the optimistic `tempId` echoed so the originating tab reconciles without duplicates. Typing events verify conversation membership, are throttled per socket/conversation (start/stop transitions always pass, repeated same-state floods collapse), and broadcast as `typing:update`. Read/unread and lifecycle events keep every client in sync: `unreadUpdate` carries authoritative per-user counts on send/read/delete, `messagesRead` clears badges on the reader's other tabs and notifies the other participant, `messageDeleted` removes a deleted message everywhere, and `chatsChanged` makes affected users refetch their chat list (group create/update/member changes/leave/delete, pin, direct-chat hide).
@@ -164,8 +164,8 @@ flowchart LR
 
 | Method   | Path                                      | Auth | Description                          |
 | -------- | ----------------------------------------- | ---- | ------------------------------------ |
-| `GET`    | `/health`                                 | No   | Liveness probe (used by the cold-start warm-up) |
-| `GET`    | `/ready`                                  | No   | Readiness probe — pings MongoDB, 503 when disconnected |
+| `GET`    | `/health`                                 | No   | Server-side liveness probe (Render/curl/warm-up scripts — not browser-probed because of EasyPrivacy) |
+| `GET`    | `/ready`                                  | No   | Readiness probe — pings MongoDB, 503 when disconnected; used by the SPA cold-start probe and Render health check |
 | `POST`   | `/api/auth/signup`                        | No   | Register with email & password        |
 | `POST`   | `/api/auth/login`                         | No   | Login with email & password           |
 | `POST`   | `/api/auth/google`                        | No   | Login / register via Google OAuth     |
@@ -323,6 +323,12 @@ npm run build
 npm run preview
 ```
 
+### Production deployment notes
+
+- **Render (API):** build command `npm install && npm run build`, start command `npm start`, **Health Check Path `/ready`**. Required environment: `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `CLIENT_URL`, `ARCJET_KEY`, plus `GOOGLE_CLIENT_SECRET` whenever `GOOGLE_CLIENT_ID` is set. For the public demo workspace also set `SEED_DEMO=true` and `DEMO_RESET_HOURS=12`. If startup validation fails, Render keeps the previous deploy serving traffic — check **Events / Logs** for `Invalid environment configuration — ...`.
+- **Vercel (SPA):** `VITE_THREADX_API_URL` (origin only, no `/api`) and optional `VITE_GOOGLE_CLIENT_ID`. Vite inlines these at build time, so redeploy after changing them.
+- **Cold starts:** Free Render instances sleep after 15 minutes idle and wake in ~1 minute. The SPA polls `/ready` (not `/health`) so common content blockers do not intercept the probe.
+
 ### 🧪 Demo workspace
 
 Seed (or reset) the public demo workspace at any time:
@@ -359,7 +365,7 @@ Three layers, all wired into [CI](.github/workflows/ci.yml):
 | Layer | Stack | Command | What it covers |
 | --- | --- | --- | --- |
 | **Backend** (58 tests) | Vitest · Supertest · real MongoDB · `socket.io-client` | `cd backend && npm test` | Auth (signup/login/rotation/replay-after-grace family revocation/concurrent refresh/logout/expiry/password reset/session revocation/Google auth-code exchange + ID-token checks), direct messaging (conversations, unread, read state, pins, cursor pagination, delete reconciliation, soft-delete resurrection), participant checks on read/pin, input validation (length, reply targets, image URLs, ObjectId formats, regex escaping), contacts + demo isolation, group admin lifecycle + demo guardrails, Cloudinary signature/URL helpers, app 404/malformed JSON handling, `/health` + `x-request-id` echo and `/ready` disconnected state, env parsing, Socket.IO auth/presence/multi-tab fan-out/sender echo/typing membership + throttling/unread/read receipts/message deletion/chatsChanged broadcasts |
-| **Frontend** (23 tests) | Vitest · Testing Library · jsdom | `cd frontend && npm test` | Axios in-memory bearer token + refresh single-flight + `auth:logout` on definitive rejection + no logout on network errors, error helpers, readiness probe state machine (fake timers), TanStack Query optimistic send/rollback + tempId reconciliation and pin rollback, chat UI store, `ServerStatusNote`, `DemoBanner`, `ErrorBoundary` fallback |
+| **Frontend** (26 tests) | Vitest · Testing Library · jsdom | `cd frontend && npm test` | Axios in-memory bearer token + refresh single-flight + `auth:logout` on definitive rejection + no logout on network errors, error helpers, readiness probe state machine (`/ready` JSON validation, slow wake, fail-fast blocked/404/offline, fake timers), TanStack Query optimistic send/rollback + tempId reconciliation and pin rollback, chat UI store, `ServerStatusNote`, `DemoBanner`, `ErrorBoundary` fallback |
 | **E2E** (4 tests) | Playwright (Chromium) | `cd frontend && npm run test:e2e` | One-click demo → seeded workspace, optimistic send, **two-browser real-time delivery** between demo and Ada, Exit demo flow |
 
 **Backend tests** need a MongoDB instance at `127.0.0.1:27017` (override with `TEST_MONGODB_URI`). They use a disposable `threadx_test` database that is dropped afterwards. The test environment points `NODE_ENV=test`, so Arcjet short-circuits and email sending is a no-op — no third-party credentials are needed:
@@ -379,11 +385,11 @@ npm run test:e2e
 
 **Screenshots:** `cd frontend && npm run screenshots` boots the same seeded stack and writes `docs/screenshots/{landing,login,dashboard,group-chat}.png` for the README.
 
-**CI (`.github/workflows/ci.yml`):** on pushes to `main`/`revamp/**` and on every pull request, GitHub Actions runs four jobs — backend (lint → typecheck → 58 tests with a MongoDB service container → build), frontend (lint → typecheck → 23 tests → production build), E2E (Playwright with a MongoDB service container, uploading the report on failure), and a backend Docker image build.
+**CI (`.github/workflows/ci.yml`):** on pushes to `main`/`revamp/**` and on every pull request, GitHub Actions runs four jobs — backend (lint → typecheck → 58 tests with a MongoDB service container → build), frontend (lint → typecheck → 26 tests → production build), E2E (Playwright with a MongoDB service container, uploading the report on failure), and a backend Docker image build.
 
 ## 🗺 Roadmap
 
-The `revamp/portfolio` branch now covers the full portfolio revamp. Planned follow-ups:
+ThreadX now covers the full portfolio revamp. Planned follow-ups:
 
 - **Account hardening** — email verification before password login (closes the remaining Google-linking pre-hijack window) and breach-checked password hints.
 - **Performance** — message-list virtualization for very long conversations, runtime PWA caching for remote assets, and broader keyboard/screen-reader testing (e.g. automated axe checks).
