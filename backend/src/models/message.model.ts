@@ -33,6 +33,9 @@ const messageSchema = new mongoose.Schema(
 );
 
 messageSchema.index({ conversationId: 1, createdAt: -1 });
+// Covers cursor-paginated history (filter by conversation, sort by _id desc).
+messageSchema.index({ conversationId: 1, _id: -1 });
 messageSchema.index({ senderId: 1, receiverId: 1, createdAt: -1 });
+messageSchema.index({ senderId: 1, receiverId: 1, _id: -1 });
 
 export default mongoose.model("Message", messageSchema);

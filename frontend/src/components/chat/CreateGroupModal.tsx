@@ -1,9 +1,13 @@
 import { uploadImageToCloudinary } from "@/utils/cloudinaryUpload";
 import { useAuthStore } from "@/store/useAuthStore";
-import useChatStore from "@/store/useChatStore";
+import {
+	useContactsQuery,
+	useCreateGroup,
+	useDebouncedValue,
+} from "@/hooks/useChatQueries";
 import type { ErrorResponse } from "@/types/auth";
 import type { Contact } from "@/types/chat";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FiCamera, FiSearch, FiX } from "react-icons/fi";
 import { ImSpinner3 } from "react-icons/im";
 import { IoCheckmarkOutline, IoCloseOutline } from "react-icons/io5";
@@ -21,18 +25,7 @@ interface CreateGroupModalProps {
 	onClose: () => void;
 }
 
-const DEBOUNCE_MS = 350;
-
 const CreateGroupModal = ({ isOpen, onClose }: CreateGroupModalProps) => {
-	const {
-		contacts,
-		contactsHasMore,
-		isContactsLoading,
-		isLoadingMoreContacts,
-		getContacts,
-		loadMoreContacts,
-		createGroup,
-	} = useChatStore();
 	const { onlineUsers } = useAuthStore();
 
 	const [groupName, setGroupName] = useState("");
@@ -40,34 +33,31 @@ const CreateGroupModal = ({ isOpen, onClose }: CreateGroupModalProps) => {
 		[],
 	);
 	const [searchQuery, setSearchQuery] = useState("");
+	const debouncedSearch = useDebouncedValue(searchQuery);
 	const [isCreating, setIsCreating] = useState(false);
 	const [groupAvatar, setGroupAvatar] = useState<string | null>(null);
 	const [isUploading, setIsUploading] = useState(false);
 
-	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const sentinelRef = useRef<HTMLDivElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
+	const {
+		contacts,
+		isLoading: isContactsLoading,
+		hasNextPage: contactsHasMore,
+		isFetchingNextPage: isLoadingMoreContacts,
+		fetchNextPage,
+	} = useContactsQuery(debouncedSearch, isOpen);
+	const createGroup = useCreateGroup();
+
 	useEffect(() => {
 		if (isOpen) {
-			getContacts(1, "");
 			setGroupName("");
 			setSelectedParticipants([]);
 			setSearchQuery("");
 			setGroupAvatar(null);
 		}
-	}, [isOpen, getContacts]);
-
-	const handleSearch = useCallback(
-		(value: string) => {
-			setSearchQuery(value);
-			if (debounceRef.current) clearTimeout(debounceRef.current);
-			debounceRef.current = setTimeout(() => {
-				getContacts(1, value);
-			}, DEBOUNCE_MS);
-		},
-		[getContacts],
-	);
+	}, [isOpen]);
 
 	useEffect(() => {
 		if (!sentinelRef.current || !isOpen) return;
@@ -75,11 +65,11 @@ const CreateGroupModal = ({ isOpen, onClose }: CreateGroupModalProps) => {
 		const observer = new IntersectionObserver(
 			(entries) => {
 				if (
-					entries[0].isIntersecting &&
+					entries[0]?.isIntersecting &&
 					contactsHasMore &&
 					!isLoadingMoreContacts
 				) {
-					loadMoreContacts(searchQuery);
+					void fetchNextPage();
 				}
 			},
 			{ threshold: 0.1 },
@@ -87,13 +77,7 @@ const CreateGroupModal = ({ isOpen, onClose }: CreateGroupModalProps) => {
 
 		observer.observe(sentinelRef.current);
 		return () => observer.disconnect();
-	}, [
-		contactsHasMore,
-		isLoadingMoreContacts,
-		searchQuery,
-		isOpen,
-		loadMoreContacts,
-	]);
+	}, [contactsHasMore, isLoadingMoreContacts, isOpen, fetchNextPage]);
 
 	const toggleParticipant = (contact: Contact) => {
 		setSelectedParticipants((prev) =>
@@ -142,11 +126,11 @@ const CreateGroupModal = ({ isOpen, onClose }: CreateGroupModalProps) => {
 
 		setIsCreating(true);
 		try {
-			await createGroup(
-				groupName,
-				selectedParticipants.map((p) => p.id),
-				groupAvatar || undefined,
-			);
+			await createGroup.mutateAsync({
+				name: groupName,
+				participants: selectedParticipants.map((p) => p.id),
+				...(groupAvatar ? { groupAvatar } : {}),
+			});
 			onClose();
 		} catch (error) {
 			toast.error(
@@ -262,7 +246,7 @@ const CreateGroupModal = ({ isOpen, onClose }: CreateGroupModalProps) => {
 							<FiSearch className='absolute left-3 text-white/30' />
 							<input
 								value={searchQuery}
-								onChange={(e) => handleSearch(e.target.value)}
+								onChange={(e) => setSearchQuery(e.target.value)}
 								placeholder='Search contacts...'
 								className='w-full bg-white/5 border border-primary/20 rounded-xl py-2 pl-10 pr-4 text-xs text-white focus:outline-none focus:border-primary/50 transition-colors'
 							/>

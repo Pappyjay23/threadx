@@ -11,7 +11,6 @@ import {
 } from "@/config/axios";
 import { getAccessToken, setAccessToken } from "@/config/token";
 import { io, type Socket } from "socket.io-client";
-import useChatStore from "./useChatStore";
 import { markServerUnreachable, waitForServer } from "./useServerStatus";
 
 type User = AuthResponse["user"];
@@ -203,10 +202,6 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 			// refreshed by the Axios interceptor is picked up automatically.
 			auth: (cb) => cb({ token: getAccessToken() ?? "" }),
 			transports: ["websocket", "polling"],
-		});
-
-		socket.on("connect", () => {
-			useChatStore.getState().initGlobalSubscriptions();
 		});
 
 		// Re-authenticate with a fresh access token before reconnecting.

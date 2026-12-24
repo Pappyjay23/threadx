@@ -1,4 +1,10 @@
 import { useAuthStore } from "@/store/useAuthStore";
+import {
+	useChatsQuery,
+	useMarkAsRead,
+	useMessagesQuery,
+	useSendMessage,
+} from "@/hooks/useChatQueries";
 import useChatStore from "@/store/useChatStore";
 import { useEffect, useRef, useState } from "react";
 import { FiArrowDown, FiMessageSquare, FiSearch, FiX } from "react-icons/fi";
@@ -21,22 +27,36 @@ interface ChatActiveAreaProps {
 }
 
 const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
-	const {
-		selectedChat,
-		messages,
-		messagesHasMore,
-		isMessagesLoading,
-		isLoadingMoreMessages,
-		lastReadAt,
-		getMessages,
-		loadMoreMessages,
-		sendMessage,
-		subscribeToMessages,
-		unsubscribeFromMessages,
-		markAsRead,
-		chats,
-	} = useChatStore();
+	const storedSelectedChat = useChatStore((state) => state.selectedChat);
 	const { user, onlineUsers } = useAuthStore();
+
+	const { data: chats = [] } = useChatsQuery();
+	// Prefer the live chat-list entry (keeps group members/typing fresh) and
+	// fall back to the synthetic entry created when starting from a contact.
+	const selectedChat =
+		chats.find(
+			(chat) =>
+				chat.id === chatId ||
+				(chat.type === "direct" && chat.partnerId === chatId),
+		) ??
+		(storedSelectedChat &&
+		(storedSelectedChat.id === chatId ||
+			storedSelectedChat.partnerId === chatId)
+			? storedSelectedChat
+			: null);
+
+	const {
+		messages,
+		lastReadAt,
+		hasMore: messagesHasMore,
+		isLoading: isMessagesLoading,
+		isLoadingMore: isLoadingMoreMessages,
+		loadMore,
+	} = useMessagesQuery(chatId);
+	// `mutate` is referentially stable; the mutation object itself changes
+	// every render and must never be an effect dependency.
+	const markAsRead = useMarkAsRead().mutate;
+	const sendMessage = useSendMessage(chatId);
 
 	const isDirect = selectedChat?.type === "direct";
 	const isOnline =
@@ -118,18 +138,12 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 		if (chatId) {
 			isInitialLoad.current = true;
 			setHasInitialScrolled(false);
-			getMessages(chatId);
-			subscribeToMessages();
 			setShowProfile(false);
 			setIsSearchOpen(false);
 			setMessageSearch("");
 			setShowScrollButton(false);
 		}
-
-		return () => {
-			unsubscribeFromMessages();
-		};
-	}, [chatId, getMessages, subscribeToMessages, unsubscribeFromMessages]);
+	}, [chatId]);
 
 	// Mark as read AFTER messages are loaded and scrolled
 	useEffect(() => {
@@ -259,7 +273,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 				const container = scrollContainerRef.current;
 				const prevScrollHeight = container?.scrollHeight ?? 0;
 
-				await loadMoreMessages(chatId!);
+				await loadMore();
 
 				requestAnimationFrame(() => {
 					if (container) {
@@ -272,7 +286,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 
 		observer.observe(topSentinelRef.current);
 		return () => observer.disconnect();
-	}, [chatId, messagesHasMore, isLoadingMoreMessages, loadMoreMessages]);
+	}, [chatId, messagesHasMore, isLoadingMoreMessages, loadMore]);
 
 	// Focus search input when opened
 	useEffect(() => {
@@ -514,9 +528,22 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 			)}
 
 			<ChatInput
-				onSendMessage={(text, imageFile, imagePreview) =>
-					sendMessage({ text }, imageFile, imagePreview)
-				}
+				onSendMessage={(text, imageFile, imagePreview) => {
+					const tempId = `temp-${Date.now()}`;
+					// Read before ChatInput clears the reply target right after this call.
+					const replyingTo = useChatStore.getState().replyingTo;
+					void sendMessage
+						.mutateAsync({
+							text,
+							imageFile,
+							imagePreview,
+							replyTo: replyingTo,
+							tempId,
+						})
+						.catch(() => {
+							// Failure toast is handled inside the mutation.
+						});
+				}}
 			/>
 
 			<ChatProfilePanel

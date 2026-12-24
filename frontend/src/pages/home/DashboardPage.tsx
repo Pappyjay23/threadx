@@ -1,5 +1,6 @@
 import ContactList from "@/components/chat/ContactList";
 import DemoBanner from "@/components/shared/DemoBanner";
+import useRealtimeChat from "@/hooks/useRealtimeChat";
 import useChatStore from "@/store/useChatStore";
 import type { ActiveTab } from "@/types/chat";
 import { isMobile } from "@/utils/helpers";
@@ -14,6 +15,8 @@ const DashboardPage = () => {
 	const tabChangedByNavRef = useRef(false);
 
 	const { activeChatId, setActiveChatId } = useChatStore();
+	// Writes realtime Socket.IO events into the TanStack Query caches.
+	useRealtimeChat();
 
 	useEffect(() => {
 		if (isMobile() && tabChangedByNavRef.current) {

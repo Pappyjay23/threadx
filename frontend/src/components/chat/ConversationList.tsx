@@ -1,7 +1,17 @@
+import {
+	useChatsQuery,
+	useDeleteDirectChat,
+	useDeleteGroup,
+	useLeaveGroup,
+	useMarkAsRead,
+	usePrefetchMessages,
+	useTogglePin,
+} from "@/hooks/useChatQueries";
 import { useAuthStore } from "@/store/useAuthStore";
 import useChatStore from "@/store/useChatStore";
 import type { ActiveTab, Chat } from "@/types/chat";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { toast } from "sonner";
 import { BsPinFill } from "react-icons/bs";
 import { FiMoreVertical, FiPlus, FiSearch, FiTrash2 } from "react-icons/fi";
 import {
@@ -25,7 +35,6 @@ interface ConversationListProps {
 	setActiveTab: React.Dispatch<React.SetStateAction<ActiveTab>>;
 }
 
-const DEBOUNCE_MS = 350;
 const LONG_PRESS_MS = 500;
 
 const ConversationList = ({
@@ -38,7 +47,6 @@ const ConversationList = ({
 	const [isDeleting, setIsDeleting] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const searchRef = useRef<HTMLInputElement | null>(null);
-	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [deleteConfirm, setDeleteConfirm] = useState<{
 		chatId: string;
 		chatName: string;
@@ -55,44 +63,36 @@ const ConversationList = ({
 	const longPressTarget = useRef<Chat | null>(null);
 
 	const { onlineUsers, user } = useAuthStore();
-	const {
-		chats,
-		setSelectedChat,
-		getChatPartners,
-		isChatsLoading,
-		togglePin,
-		markAsRead,
-		deleteDirectChat,
-		leaveGroup,
-		deleteGroup,
-	} = useChatStore();
+	const setSelectedChat = useChatStore((state) => state.setSelectedChat);
+	const { data: chats = [], isLoading: isChatsLoading } = useChatsQuery();
+	const prefetchMessages = usePrefetchMessages();
+	const togglePin = useTogglePin();
+	const markAsRead = useMarkAsRead();
+	const deleteDirectChat = useDeleteDirectChat();
+	const leaveGroup = useLeaveGroup();
+	const deleteGroup = useDeleteGroup();
 
-	useEffect(() => {
-		getChatPartners("");
-	}, [getChatPartners]);
-
-	const handleSearch = useCallback(
-		(value: string) => {
-			setSearchQuery(value);
-			if (debounceRef.current) clearTimeout(debounceRef.current);
-			debounceRef.current = setTimeout(() => {
-				getChatPartners(value);
-			}, DEBOUNCE_MS);
-		},
-		[getChatPartners],
-	);
+	const handleSearch = useCallback((value: string) => {
+		setSearchQuery(value);
+	}, []);
 
 	const handleCloseSearch = () => {
 		setSearchQuery("");
-		getChatPartners("");
 	};
 
-	// Sorting: Pinned first, then by lastUpdated
+	// Sorting: Pinned first, then by lastUpdated; search filters client-side
+	// against the cached chat list for instant results.
 	const sortedChats = [...chats].sort((a, b) => {
 		if (a.isPinned && !b.isPinned) return -1;
 		if (!a.isPinned && b.isPinned) return 1;
 		return 0; // Rest is handled by backend sort
 	});
+	const normalizedQuery = searchQuery.trim().toLowerCase();
+	const visibleChats = normalizedQuery
+		? sortedChats.filter((chat) =>
+				chat.name.toLowerCase().includes(normalizedQuery),
+			)
+		: sortedChats;
 
 	const openMenu = (chat: Chat, x: number, y: number) => {
 		const menuWidth = 176;
@@ -212,8 +212,8 @@ const ConversationList = ({
 			<div className='flex-1 overflow-y-auto space-y-2 px-2 pb-20 md:pb-4'>
 				{isChatsLoading ? (
 					<ChatSkeletonLoader count={6} />
-				) : sortedChats.length > 0 ? (
-					sortedChats.map((chat) => {
+				) : visibleChats.length > 0 ? (
+					visibleChats.map((chat) => {
 						const isActive =
 							chat.id === activeChatId ||
 							(chat.type === "direct" && chat.partnerId === activeChatId);
@@ -221,6 +221,7 @@ const ConversationList = ({
 							<div
 								key={chat.id}
 								onClick={() => handleChatClick(chat)}
+								onMouseEnter={() => prefetchMessages(chat.id)}
 								onTouchStart={(e) => handleTouchStart(e, chat)}
 								onTouchEnd={handleTouchEnd}
 								onTouchMove={handleTouchMove}
@@ -314,8 +315,8 @@ const ConversationList = ({
 					isGroup={menuData.chat.type === "group"}
 					position={{ top: menuData.top, left: menuData.left }}
 					onClose={closeMenu}
-					onPinToggle={togglePin}
-					onMarkRead={markAsRead}
+					onPinToggle={(chatId) => togglePin.mutate(chatId)}
+					onMarkRead={(chatId) => markAsRead.mutate(chatId)}
 					onDelete={(chatId) => {
 						closeMenu();
 						const chat = chats.find((c) => c.id === chatId);
@@ -372,20 +373,28 @@ const ConversationList = ({
 							<button
 								onClick={async () => {
 									setIsDeleting(true);
-									if (deleteConfirm.isGroup) {
-										const chat = chats.find(
-											(c) => c.id === deleteConfirm.chatId,
-										);
-										if (chat?.admin === user?._id) {
-											await deleteGroup(deleteConfirm.chatId);
+									try {
+										if (deleteConfirm.isGroup) {
+											const chat = chats.find(
+												(c) => c.id === deleteConfirm.chatId,
+											);
+											if (chat?.admin === user?._id) {
+												await deleteGroup.mutateAsync(deleteConfirm.chatId);
+											} else {
+												await leaveGroup.mutateAsync(deleteConfirm.chatId);
+											}
 										} else {
-											await leaveGroup(deleteConfirm.chatId);
+											await deleteDirectChat.mutateAsync(deleteConfirm.chatId);
 										}
-									} else {
-										await deleteDirectChat(deleteConfirm.chatId);
+									} catch (error) {
+										toast.error(
+											(error as { message?: string })?.message ??
+												"Failed to delete chat",
+										);
+									} finally {
+										setIsDeleting(false);
+										setDeleteConfirm(null);
 									}
-									setIsDeleting(false);
-									setDeleteConfirm(null);
 								}}
 								disabled={isDeleting}
 								className='flex-1 px-4 py-3 text-xs font-bold text-red-400 hover:text-red-300 border-l border-primary/10 hover:bg-red-400/5 transition-colors cursor-pointer disabled:opacity-50'>
