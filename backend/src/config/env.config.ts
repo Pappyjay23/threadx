@@ -25,6 +25,7 @@ const envSchema = z
 		CLIENT_URL: optionalString,
 		SERVER_URL: optionalString,
 		GOOGLE_CLIENT_ID: optionalString,
+		GOOGLE_CLIENT_SECRET: optionalString,
 		CLOUDINARY_CLOUD_NAME: optionalString,
 		CLOUDINARY_API_KEY: optionalString,
 		CLOUDINARY_API_SECRET: optionalString,
@@ -50,6 +51,15 @@ const envSchema = z
 					message: `${key} is required in production`,
 				});
 			}
+		}
+
+		// Google sign-in needs both halves of the OAuth client when enabled.
+		if (env.GOOGLE_CLIENT_ID && !env.GOOGLE_CLIENT_SECRET) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["GOOGLE_CLIENT_SECRET"],
+				message: "GOOGLE_CLIENT_SECRET is required when GOOGLE_CLIENT_ID is set",
+			});
 		}
 	});
 

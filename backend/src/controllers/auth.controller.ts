@@ -41,7 +41,13 @@ import {
 	isCloudinaryUrlForFolder,
 } from "../utils/cloudinary.utils.js";
 
-const googleClient = new OAuth2Client(ENV.GOOGLE_CLIENT_ID);
+// The popup authorization-code flow (Google Identity Services) delivers the
+// code with the "postmessage" redirect convention.
+const googleClient = new OAuth2Client(
+	ENV.GOOGLE_CLIENT_ID,
+	ENV.GOOGLE_CLIENT_SECRET,
+	"postmessage",
+);
 
 /**
  * A rotated refresh token replayed within this window is treated as a benign
@@ -191,16 +197,21 @@ export const googleAuth = async (req: Request, res: Response) => {
 	try {
 		const validatedData = googleAuthSchema.parse(req.body);
 
-		if (!ENV.GOOGLE_CLIENT_ID) {
+		if (!ENV.GOOGLE_CLIENT_ID || !ENV.GOOGLE_CLIENT_SECRET) {
 			return sendErrorResponse(res, 503, "Google sign-in is not configured");
 		}
 
-		// Verify the Google-issued ID token (JWT) against our client ID rather
-		// than trusting an access token that may belong to any OAuth client.
+		// Exchange the single-use authorization code server-side (the client
+		// secret never reaches the browser), then verify the returned ID token
+		// against our client ID.
 		let payload;
 		try {
+			const { tokens } = await googleClient.getToken(validatedData.code);
+			if (!tokens.id_token) {
+				return sendErrorResponse(res, 401, "Google authentication failed");
+			}
 			const ticket = await googleClient.verifyIdToken({
-				idToken: validatedData.credential,
+				idToken: tokens.id_token,
 				audience: ENV.GOOGLE_CLIENT_ID,
 			});
 			payload = ticket.getPayload();

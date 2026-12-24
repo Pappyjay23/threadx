@@ -148,8 +148,8 @@ const SignupPage = () => {
 							{hasGoogleAuth && (
 								<>
 									<GoogleAuthButton
-										onCredential={async (credential) => {
-											await googleLogin(credential);
+										onCode={async (code) => {
+											await googleLogin(code);
 											navigate("/");
 										}}
 									/>

@@ -15,8 +15,8 @@ export const authApi = {
 		const response = await axiosInstance.post("/auth/signup", data);
 		return response.data.data as AuthResponse;
 	},
-	googleLogin: async (credential: string) => {
-		const response = await axiosInstance.post("/auth/google", { credential });
+	googleLogin: async (code: string) => {
+		const response = await axiosInstance.post("/auth/google", { code });
 		return response.data.data as AuthResponse;
 	},
 

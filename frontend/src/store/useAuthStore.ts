@@ -51,7 +51,7 @@ type AuthStore = {
 		email: string,
 		password: string,
 	) => Promise<void>;
-	googleLogin: (credential: string) => Promise<void>;
+	googleLogin: (code: string) => Promise<void>;
 	logout: () => Promise<void>;
 	updateProfile: (profilePic: string) => Promise<void>;
 	connectSocket: () => void;
@@ -143,10 +143,10 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 		}
 	},
 
-	googleLogin: async (credential) => {
+	googleLogin: async (code) => {
 		await ensureServerAwake();
 		try {
-			const response: AuthResponse = await authApi.googleLogin(credential);
+			const response: AuthResponse = await authApi.googleLogin(code);
 			setAccessToken(response.accessToken);
 			set({ user: response.user, isAuthenticated: true });
 

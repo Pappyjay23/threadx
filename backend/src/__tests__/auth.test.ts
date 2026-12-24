@@ -1,6 +1,16 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import request from "supertest";
 import jwt from "jsonwebtoken";
+import { OAuth2Client } from "google-auth-library";
 import app from "../app.js";
 import { ENV } from "../config/env.config.js";
 import PasswordResetToken from "../models/passwordResetToken.model.js";
@@ -392,21 +402,87 @@ describe("upload signatures", () => {
 });
 
 describe("POST /api/auth/google", () => {
-	it("rejects a malformed Google ID token with 401 rather than crashing", async () => {
-		const res = await request(app)
-			.post("/api/auth/google")
-			.send({ credential: "not-a-google-id-token" });
-
-		expect(res.status).toBe(401);
-		expect(res.body.message).toBe("Google authentication failed");
+	afterEach(() => {
+		vi.restoreAllMocks();
 	});
 
-	it("requires a credential instead of a raw access token", async () => {
+	it("requires an authorization code instead of a raw access token", async () => {
 		const res = await request(app)
 			.post("/api/auth/google")
 			.send({ accessToken: "legacy-access-token" });
 
 		expect(res.status).toBe(400);
 		expect(res.body.message).toBe("Validation failed");
+	});
+
+	it("rejects a code that Google refuses to exchange", async () => {
+		vi.spyOn(OAuth2Client.prototype, "getToken").mockRejectedValue(
+			new Error("invalid_grant"),
+		);
+
+		const res = await request(app)
+			.post("/api/auth/google")
+			.send({ code: "bad-code" });
+
+		expect(res.status).toBe(401);
+		expect(res.body.message).toBe("Google authentication failed");
+		expect(await User.countDocuments()).toBe(0);
+	});
+
+	it("exchanges a valid code, verifies the ID token and creates a session", async () => {
+		const getTokenSpy = vi
+			.spyOn(OAuth2Client.prototype, "getToken")
+			.mockResolvedValue({
+				tokens: { id_token: "google-id-token" },
+			} as never);
+		vi.spyOn(OAuth2Client.prototype, "verifyIdToken").mockResolvedValue({
+			getPayload: () => ({
+				email: "New.Person@example.com",
+				email_verified: true,
+				given_name: "New",
+				family_name: "Person",
+				picture: "https://lh3.googleusercontent.com/a/pic.png",
+			}),
+		} as never);
+
+		const res = await request(app)
+			.post("/api/auth/google")
+			.send({ code: "valid-one-time-code" });
+
+		expect(res.status).toBe(200);
+		expect(res.body.data.user).toMatchObject({
+			email: "new.person@example.com",
+			firstName: "New",
+			lastName: "Person",
+			authProvider: "google",
+		});
+		expect(typeof res.body.data.accessToken).toBe("string");
+		expect(getTokenSpy).toHaveBeenCalledWith("valid-one-time-code");
+		expect(await User.countDocuments({ email: "new.person@example.com" })).toBe(
+			1,
+		);
+		expect(
+			await RefreshToken.countDocuments({ rotatedAt: { $exists: false } }),
+		).toBe(1);
+	});
+
+	it("rejects Google accounts whose email is not verified", async () => {
+		vi.spyOn(OAuth2Client.prototype, "getToken").mockResolvedValue({
+			tokens: { id_token: "google-id-token" },
+		} as never);
+		vi.spyOn(OAuth2Client.prototype, "verifyIdToken").mockResolvedValue({
+			getPayload: () => ({
+				email: "unverified@example.com",
+				email_verified: false,
+			}),
+		} as never);
+
+		const res = await request(app)
+			.post("/api/auth/google")
+			.send({ code: "some-code" });
+
+		expect(res.status).toBe(401);
+		expect(res.body.message).toBe("Google account email is not verified");
+		expect(await User.countDocuments()).toBe(0);
 	});
 });

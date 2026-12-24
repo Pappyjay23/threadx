@@ -6,6 +6,17 @@ import { ensureDemoData } from "./scripts/seed.js";
 
 const PORT = ENV.PORT || 5001;
 
+server.on("error", (error: NodeJS.ErrnoException) => {
+	if (error.code === "EADDRINUSE") {
+		console.error(
+			`Port ${PORT} is already in use — another ThreadX backend is probably running. Stop it and try again.`,
+		);
+	} else {
+		console.error("HTTP server error:", error);
+	}
+	process.exit(1);
+});
+
 const DEMO_MODE =
 	(ENV.SEED_DEMO ?? "").toLowerCase() === "true" || ENV.SEED_DEMO === "1";
 

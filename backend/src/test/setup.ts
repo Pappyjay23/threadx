@@ -25,4 +25,5 @@ process.env.NODEMAILER_EMAIL_FROM = "";
 process.env.NODEMAILER_EMAIL_PASS = "";
 process.env.NODEMAILER_EMAIL_FROM_NAME = "";
 process.env.GOOGLE_CLIENT_ID = "test-google-client-id";
+process.env.GOOGLE_CLIENT_SECRET = "test-google-client-secret";
 process.env.SEED_DEMO = "false";
