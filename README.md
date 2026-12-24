@@ -51,10 +51,11 @@ flowchart LR
     SW[Service worker<br/>app-shell precache]
   end
 
-  subgraph API["API — Express 5 + Socket.IO (Render)"]
+  subgraph API["API — Express 5 + Socket.IO (Render / Docker)"]
     REST[REST routes<br/>/api/auth · /api/user · /api/messages]
     SIO[Socket.IO gateway<br/>presence · typing · new messages]
     Guard[Auth · origin validator · Arcjet]
+    Ops["Pino JSON logs · x-request-id<br/>/health · /ready · graceful shutdown"]
     Seed[Demo workspace seeder<br/>SEED_DEMO on boot]
   end
 
@@ -70,6 +71,7 @@ flowchart LR
   REST --> DB
   SIO --> DB
   Guard --> DB
+  Ops -. ping .-> DB
   Seed --> DB
   Browser --> Google
   REST --> Mail
@@ -111,7 +113,9 @@ flowchart LR
 - [Cloudinary](https://cloudinary.com/) – signed direct uploads for profile pictures, group avatars, and message images.
 - [Google Auth Library](https://github.com/googleapis/google-auth-library-nodejs) – Google sign-in.
 - [Nodemailer](https://nodemailer.com/) + [Resend](https://resend.com/) – transactional email (SMTP in development, Resend in production).
+- [Pino](https://getpino.io/) + [pino-http](https://github.com/pinojs/pino-http) – structured JSON logs with per-request `x-request-id` correlation and redacted auth/cookie headers.
 - [cookie-parser](https://github.com/expressjs/cookie-parser) & [cors](https://github.com/expressjs/cors) – cookies and CORS for the SPA.
+- [Docker](https://www.docker.com/) – multi-stage non-root API image with a `/ready` healthcheck; Compose stack with MongoDB for local development.
 
 ## ✨ Key Features
 
@@ -135,7 +139,9 @@ flowchart LR
 - **Chat Deletion (soft-delete)** – deleting a direct chat sets a per-user `hidden` flag; the conversation reappears automatically when a new message arrives. Group deletion (admin only) is a hard delete that purges messages and Cloudinary assets.
 - **Profile Management** – upload a profile picture via signed Cloudinary upload.
 - **Sound Notifications** – toggleable in-app sound on incoming messages.
-- **PWA** – installable with an app-shell precache and navigation fallback via `vite-plugin-pwa` / Workbox.
+- **PWA** – installable with an app-shell precache and navigation fallback via `vite-plugin-pwa` / Workbox, manifest metadata (id/scope/categories/shortcuts) and iOS meta tags.
+- **Resilient, accessible UI** – a top-level error boundary turns unexpected render errors into a recoverable reload screen; chat/contact rows are keyboard operable, icon buttons carry accessible names, the delete confirmation dialog and image lightbox expose `role="dialog"` / `aria-modal` with Escape-to-close, focus moves to and returns from the lightbox, and live regions announce page loading and incoming messages.
+- **Operations-ready API** – structured Pino JSON logs (`LOG_LEVEL`, silent under tests) with redacted credentials and an echoed `x-request-id`; `/health` liveness and `/ready` MongoDB ping (503 when disconnected); graceful `SIGTERM`/`SIGINT` shutdown; non-root Docker image with healthcheck; `docker compose up` boots MongoDB + seeded API locally.
 - **Security** – Arcjet shield, bot detection, and per-IP sliding-window rate limiting on auth routes (10 req/min) and general API routes (100 req/min); production origin validation on mutating requests; Zod validation on every message/group/auth route; participant checks on read/pin and every conversation endpoint; passwords of 8+ characters; JSON 404s and malformed-body handling; Cloudinary upload signatures scoped to folder, format list and a server-chosen random `public_id`; startup env validation with fail-fast errors; generic 5xx responses that never leak internals.
 
 ## 🧠 Engineering Notes
@@ -149,13 +155,17 @@ flowchart LR
 - **Unread reconciliation (`backend/src/utils/conversation.utils.ts`)** — decrementing unread counts on send is race-prone, so deleting a message recounts messages newer than each participant's `lastReadAt` and writes back the exact count.
 - **Media pipeline (`backend/src/utils/cloudinary.utils.ts`)** — the API only signs uploads, and each signature binds `folder`, `allowed_formats` (jpg/jpeg/png/webp/gif, enforced by Cloudinary — verified against the live API) and a fresh server-generated random `public_id`. A captured signature can therefore only write into its own dedicated asset slot under the right folder — it cannot overwrite existing assets, pick arbitrary paths or upload other file types — and Cloudinary expires upload signatures after one hour. The client enforces a 5 MB size check before uploading, and bytes go straight from the browser to Cloudinary. Messages, profile pictures and group avatars are validated server-side to be HTTPS Cloudinary URLs from this app's cloud under the expected folder (no tracking pixels or external image hosts). Deleting an asset parses the public ID robustly (tolerating transformation/version segments) and skips non-app URLs such as Google avatars.
 - **Configuration (`backend/src/config/env.config.ts`)** — environment variables are parsed with Zod at import time; missing/weak secrets (including production-only `CLIENT_URL` and `ARCJET_KEY`) fail startup with a readable list instead of surfacing as runtime 500s. MongoDB connection retries 3× with backoff before exiting non-zero.
+- **Observability & lifecycle (`backend/src/config/logger.config.ts`, `app.ts`, `server.ts`)** — Pino emits JSON logs (silent in tests, overridable with `LOG_LEVEL`) with redaction for `authorization`, `cookie` and `set-cookie`; `pino-http` assigns or echoes `x-request-id` on every response, ignores `/health` and `/ready` access noise, and logs 4xx as warnings and 5xx as errors. `/health` is a dependency-free liveness check; `/ready` returns 503 until Mongoose is connected and pings the database admin command. `SIGTERM`/`SIGINT` close Socket.IO and the HTTP server, disconnect MongoDB, then exit — with a 10-second force-exit guard so deploys never hang. Unhandled rejections and uncaught exceptions are logged as structured errors. The one-off `npm run seed` CLI keeps plain console output for readability.
+- **Containers (`backend/Dockerfile`, `docker-compose.yml`)** — the backend image builds in a `node:22-slim` builder (`npm ci` + `npm run build`), then runs in a fresh stage with production dependencies only, a non-root `node` user and a `HEALTHCHECK` that polls `/ready`. Compose runs a health-gated `mongo:7` volume plus the API image overridden to development mode with `SEED_DEMO=true`, so local chats/presence work out of the box.
+- **UI resilience & accessibility (`frontend/src/components/shared/ErrorBoundary.tsx`, `frontend/index.html`, `frontend/vite.config.ts`)** — the root is wrapped in an error boundary whose fallback offers a reload instead of a blank screen. Interactive chat/contact rows support Enter/Space, icon-only buttons have `aria-label`s, the message list announces updates via `role="log"`, the delete confirmation dialog and image lightbox use `role="dialog"`/`aria-modal` + Escape dismissal, and the lightbox moves focus to its controls on open and restores the previous focus on close. The PWA manifest gains `id`, `scope`, `lang`, `dir`, `categories` and shortcuts, paired with iOS standalone meta tags, while Workbox keeps precaching the app shell with a navigation fallback.
 - **Demo workspace (`backend/src/scripts/seed.ts`)** — `seedDemoData()` is idempotent: it upserts four `isDemo` accounts, wipes only conversations involving demo users, and rebuilds five conversations (three DMs, two groups, 26 messages) relative to `Date.now()` so date separators still read "Today"/"Yesterday" whenever it runs. `ensureDemoData()` runs on boot when `SEED_DEMO=true` and reseeds if the workspace is missing, damaged, or older than `DEMO_RESET_HOURS` (default 12h). Demo contacts are scoped to other demo accounts in `getContacts`, and `sendMessage` rejects mixed demo/real conversations. The seeded image is re-uploaded to Cloudinary on every reseed, so a visitor deleting it cannot permanently break the demo.
 
 ## 📡 API Routes
 
 | Method   | Path                                      | Auth | Description                          |
 | -------- | ----------------------------------------- | ---- | ------------------------------------ |
-| `GET`    | `/health`                                 | No   | Liveness/readiness probe (used by the cold-start warm-up) |
+| `GET`    | `/health`                                 | No   | Liveness probe (used by the cold-start warm-up) |
+| `GET`    | `/ready`                                  | No   | Readiness probe — pings MongoDB, 503 when disconnected |
 | `POST`   | `/api/auth/signup`                        | No   | Register with email & password        |
 | `POST`   | `/api/auth/login`                         | No   | Login with email & password           |
 | `POST`   | `/api/auth/google`                        | No   | Login / register via Google OAuth     |
@@ -202,11 +212,13 @@ flowchart LR
 
 ```
 threadx/
+├── docker-compose.yml   # Local dev: health-gated MongoDB + seeded API image
 ├── .github/workflows/   # CI: lint · typecheck · tests · build · E2E · Docker
 ├── backend/             # Express API, Socket.IO server
+│   ├── Dockerfile          # Multi-stage, non-root, /ready healthcheck
 │   ├── src/
 │   │   ├── __tests__/      # Vitest + Supertest + Socket.IO integration suites
-│   │   ├── config/         # DB, socket, arcjet, env, cloudinary, mail
+│   │   ├── config/         # DB, socket, arcjet, env, logger, cloudinary, resend, mail
 │   │   ├── controllers/    # auth, user, message
 │   │   ├── middlewares/    # auth, arcjet, origin, socket-auth
 │   │   ├── models/         # User, Conversation, Message, tokens, DemoMeta
@@ -216,8 +228,8 @@ threadx/
 │   │   ├── template/       # Email HTML templates
 │   │   ├── test/           # Test env setup, DB helpers, factories
 │   │   ├── utils/          # Helpers (token, email, response, conversation)
-│   │   ├── app.ts          # Express app wiring (testable, no listener)
-│   │   └── server.ts       # DB connect → optional demo seed → listen
+│   │   ├── app.ts          # Express app, logging, probes (testable, no listener)
+│   │   └── server.ts       # DB connect → demo seed → listen → graceful shutdown
 │   ├── vitest.config.ts
 │   └── eslint.config.js
 ├── docs/screenshots/    # README captures generated by `npm run screenshots`
@@ -229,11 +241,11 @@ threadx/
         ├── api/            # Axios API layer (auth, user, message)
         ├── components/     # auth, chat, navigation, routes, shared, ui
         ├── config/         # axios, env, demo constants, route config
-        ├── hooks/          # useDemoLogin, useSound
+        ├── hooks/          # useChatQueries, useRealtimeChat, useDemoLogin, useSound
         ├── pages/          # landing, auth, home, error, loading
         ├── routes/         # Route definitions & guards
         ├── schemas/        # Zod form schemas
-        ├── store/          # Zustand stores (auth, chat, server status)
+        ├── store/          # Zustand stores (auth, slim chat UI, server status)
         ├── test/           # jsdom setup for Vitest
         ├── types/          # TypeScript interfaces
         └── utils/          # Helper functions
@@ -265,7 +277,17 @@ cp .env.example .env   # then fill in the values
 npm run dev
 ```
 
-The API listens on **http://localhost:5001** by default (`GET /health` returns `{ status: "ok" }`). In development, transactional email goes through Nodemailer/SMTP; in production it uses Resend.
+The API listens on **http://localhost:5001** by default. `GET /health` is a dependency-free liveness check (`{ status: "ok" }`); `GET /ready` also pings MongoDB and returns 503 while the database is disconnected. Logs are structured JSON (set `LOG_LEVEL=debug` for more detail); responses carry an `x-request-id` you can match in the logs. Stopping the process with `Ctrl+C` or `SIGTERM` shuts down Socket.IO, the HTTP server and MongoDB gracefully. In development, transactional email goes through Nodemailer/SMTP; in production it uses Resend.
+
+#### Docker Compose (MongoDB + API)
+
+Prefer containers? From the repository root:
+
+```bash
+docker compose up --build
+```
+
+This starts a health-gated `mongo:7` container (published on `:27017` — stop any local MongoDB already using that port, or drop the `ports` mapping if you only need the API container to reach it) plus the production-build API image (overridden to development mode for local use) on **http://localhost:5001**, with `SEED_DEMO=true` so the demo workspace is seeded automatically. Optional Cloudinary/Google variables can be exported in your shell (they pass through from the Compose file); override `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` the same way. Run the frontend on your host with `npm run dev` and point `VITE_THREADX_API_URL` at `http://localhost:5001`. Stop with `docker compose down` (add `-v` to reset demo data).
 
 Production build:
 
@@ -336,8 +358,8 @@ Three layers, all wired into [CI](.github/workflows/ci.yml):
 
 | Layer | Stack | Command | What it covers |
 | --- | --- | --- | --- |
-| **Backend** (56 tests) | Vitest · Supertest · real MongoDB · `socket.io-client` | `cd backend && npm test` | Auth (signup/login/rotation/replay-after-grace family revocation/concurrent refresh/logout/expiry/password reset/session revocation/Google auth-code exchange + ID-token checks), direct messaging (conversations, unread, read state, pins, cursor pagination, delete reconciliation, soft-delete resurrection), participant checks on read/pin, input validation (length, reply targets, image URLs, ObjectId formats, regex escaping), contacts + demo isolation, group admin lifecycle + demo guardrails, Cloudinary signature/URL helpers, app 404/malformed JSON handling, env parsing, Socket.IO auth/presence/multi-tab fan-out/sender echo/typing membership + throttling/unread/read receipts/message deletion/chatsChanged broadcasts |
-| **Frontend** (21 tests) | Vitest · Testing Library · jsdom | `cd frontend && npm test` | Axios in-memory bearer token + refresh single-flight + `auth:logout` on definitive rejection + no logout on network errors, error helpers, readiness probe state machine (fake timers), TanStack Query optimistic send/rollback + tempId reconciliation and pin rollback, chat UI store, `ServerStatusNote`, `DemoBanner` |
+| **Backend** (58 tests) | Vitest · Supertest · real MongoDB · `socket.io-client` | `cd backend && npm test` | Auth (signup/login/rotation/replay-after-grace family revocation/concurrent refresh/logout/expiry/password reset/session revocation/Google auth-code exchange + ID-token checks), direct messaging (conversations, unread, read state, pins, cursor pagination, delete reconciliation, soft-delete resurrection), participant checks on read/pin, input validation (length, reply targets, image URLs, ObjectId formats, regex escaping), contacts + demo isolation, group admin lifecycle + demo guardrails, Cloudinary signature/URL helpers, app 404/malformed JSON handling, `/health` + `x-request-id` echo and `/ready` disconnected state, env parsing, Socket.IO auth/presence/multi-tab fan-out/sender echo/typing membership + throttling/unread/read receipts/message deletion/chatsChanged broadcasts |
+| **Frontend** (23 tests) | Vitest · Testing Library · jsdom | `cd frontend && npm test` | Axios in-memory bearer token + refresh single-flight + `auth:logout` on definitive rejection + no logout on network errors, error helpers, readiness probe state machine (fake timers), TanStack Query optimistic send/rollback + tempId reconciliation and pin rollback, chat UI store, `ServerStatusNote`, `DemoBanner`, `ErrorBoundary` fallback |
 | **E2E** (4 tests) | Playwright (Chromium) | `cd frontend && npm run test:e2e` | One-click demo → seeded workspace, optimistic send, **two-browser real-time delivery** between demo and Ada, Exit demo flow |
 
 **Backend tests** need a MongoDB instance at `127.0.0.1:27017` (override with `TEST_MONGODB_URI`). They use a disposable `threadx_test` database that is dropped afterwards. The test environment points `NODE_ENV=test`, so Arcjet short-circuits and email sending is a no-op — no third-party credentials are needed:
@@ -357,15 +379,14 @@ npm run test:e2e
 
 **Screenshots:** `cd frontend && npm run screenshots` boots the same seeded stack and writes `docs/screenshots/{landing,login,dashboard,group-chat}.png` for the README.
 
-**CI (`.github/workflows/ci.yml`):** on pushes to `main`/`revamp/**` and on every pull request, GitHub Actions runs four jobs — backend (lint → typecheck → 56 tests with a MongoDB service container → build), frontend (lint → typecheck → 21 tests → production build), E2E (Playwright with a MongoDB service container, uploading the report on failure), and a backend Docker image build.
+**CI (`.github/workflows/ci.yml`):** on pushes to `main`/`revamp/**` and on every pull request, GitHub Actions runs four jobs — backend (lint → typecheck → 58 tests with a MongoDB service container → build), frontend (lint → typecheck → 23 tests → production build), E2E (Playwright with a MongoDB service container, uploading the report on failure), and a backend Docker image build.
 
 ## 🗺 Roadmap
 
-This repository is being actively hardened on the `revamp/portfolio` branch:
+The `revamp/portfolio` branch now covers the full portfolio revamp. Planned follow-ups:
 
 - **Account hardening** — email verification before password login (closes the remaining Google-linking pre-hijack window) and breach-checked password hints.
-- **Operations** — structured logging, `/ready` probe, graceful shutdown, docker-compose for local development.
-- **Performance** — message-list virtualization for very long conversations and background prefetch tuning once usage patterns are known.
+- **Performance** — message-list virtualization for very long conversations, runtime PWA caching for remote assets, and broader keyboard/screen-reader testing (e.g. automated axe checks).
 
 ## Credits ✍
 
