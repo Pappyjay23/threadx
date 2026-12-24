@@ -9,6 +9,7 @@ import {
 	sendErrorResponse,
 	sendSuccessResponse,
 } from "../utils/response.utils.js";
+import { logger } from "../config/logger.config.js";
 import { emitToUser, emitToUsers } from "../config/socket.config.js";
 import { reconcileUnreadCount } from "../utils/conversation.utils.js";
 import {
@@ -94,7 +95,7 @@ export const getContacts = async (req: AuthRequest, res: Response) => {
 			},
 		});
 	} catch (error) {
-		console.log("Error in getContacts:", error);
+		logger.error({ err: error }, "Error in getContacts");
 		sendErrorResponse(res, 500, "Error fetching contacts");
 	}
 };
@@ -254,7 +255,7 @@ export const getChats = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Chats fetched successfully", filteredChats);
 	} catch (error) {
-		console.log("Error in getChats:", error);
+		logger.error({ err: error }, "Error in getChats");
 		sendErrorResponse(res, 500, "Error fetching chats");
 	}
 };
@@ -365,7 +366,7 @@ export const getMessagesByConversationId = async (
 			lastReadAt,
 		});
 	} catch (error) {
-		console.log("Error in getMessagesByConversationId:", error);
+		logger.error({ err: error }, "Error in getMessagesByConversationId");
 		sendErrorResponse(res, 500, "Error fetching messages");
 	}
 };
@@ -440,7 +441,7 @@ export const getMessagesByUserId = async (req: AuthRequest, res: Response) => {
 		req.params.id = conversation._id.toString();
 		return getMessagesByConversationId(req, res);
 	} catch (error) {
-		console.log("Error in getMessagesByUserId:", error);
+		logger.error({ err: error }, "Error in getMessagesByUserId");
 		sendErrorResponse(res, 500, "Error fetching messages");
 	}
 };
@@ -615,7 +616,7 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 			populatedMessage,
 		);
 	} catch (error) {
-		console.log("Error in sendMessage:", error);
+		logger.error({ err: error }, "Error in sendMessage");
 		sendErrorResponse(res, 500, "Error sending message");
 	}
 };
@@ -677,7 +678,7 @@ export const markAsRead = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Messages marked as read");
 	} catch (error) {
-		console.log("Error in markAsRead:", error);
+		logger.error({ err: error }, "Error in markAsRead");
 		sendErrorResponse(res, 500, "Error marking messages as read");
 	}
 };
@@ -743,7 +744,7 @@ export const createGroup = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 201, "Group created successfully", conversation);
 	} catch (error) {
-		console.log("Error in createGroup:", error);
+		logger.error({ err: error }, "Error in createGroup");
 		sendErrorResponse(res, 500, "Error creating group");
 	}
 };
@@ -794,7 +795,7 @@ export const updateGroup = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Group updated successfully", group);
 	} catch (error) {
-		console.log("Error in updateGroup:", error);
+		logger.error({ err: error }, "Error in updateGroup");
 		sendErrorResponse(res, 500, "Error updating group");
 	}
 };
@@ -870,7 +871,7 @@ export const addMembers = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Members added successfully", group);
 	} catch (error) {
-		console.log("Error in addMembers:", error);
+		logger.error({ err: error }, "Error in addMembers");
 		sendErrorResponse(res, 500, "Error adding members");
 	}
 };
@@ -917,7 +918,7 @@ export const removeMember = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Member removed successfully", group);
 	} catch (error) {
-		console.log("Error in removeMember:", error);
+		logger.error({ err: error }, "Error in removeMember");
 		sendErrorResponse(res, 500, "Error removing member");
 	}
 };
@@ -959,7 +960,7 @@ export const leaveGroup = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Left group successfully");
 	} catch (error) {
-		console.log("Error in leaveGroup:", error);
+		logger.error({ err: error }, "Error in leaveGroup");
 		sendErrorResponse(res, 500, "Error leaving group");
 	}
 };
@@ -1011,7 +1012,7 @@ export const deleteGroup = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Group deleted successfully");
 	} catch (error) {
-		console.log("Error in deleteGroup:", error);
+		logger.error({ err: error }, "Error in deleteGroup");
 		sendErrorResponse(res, 500, "Error deleting group");
 	}
 };
@@ -1063,7 +1064,7 @@ export const deleteDirectChat = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Chat deleted successfully");
 	} catch (error) {
-		console.log("Error in deleteDirectChat:", error);
+		logger.error({ err: error }, "Error in deleteDirectChat");
 		sendErrorResponse(res, 500, "Error deleting chat");
 	}
 };
@@ -1131,7 +1132,7 @@ export const deleteMessage = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Message deleted successfully", null);
 	} catch (error) {
-		console.log("Error in deleteMessage:", error);
+		logger.error({ err: error }, "Error in deleteMessage");
 		sendErrorResponse(res, 500, "Error deleting message");
 	}
 };
@@ -1194,7 +1195,7 @@ export const pinChat = async (req: AuthRequest, res: Response) => {
 			isPinned: !isPinned,
 		});
 	} catch (error) {
-		console.log("Error in pinChat:", error);
+		logger.error({ err: error }, "Error in pinChat");
 		sendErrorResponse(res, 500, "Error pinning chat");
 	}
 };

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import cloudinary from "../config/cloudinary.config.js";
 import { ENV } from "../config/env.config.js";
+import { logger } from "../config/logger.config.js";
 
 export const CLOUDINARY_FOLDERS = {
 	messages: "threadx/messages",
@@ -138,6 +139,6 @@ export const destroyCloudinaryAsset = async (value: unknown): Promise<void> => {
 	try {
 		await cloudinary.uploader.destroy(publicId);
 	} catch (error) {
-		console.error("Failed to delete Cloudinary asset:", publicId, error);
+		logger.error({ err: error, publicId }, "Failed to delete Cloudinary asset");
 	}
 };

@@ -2,6 +2,7 @@ import { isSpoofedBot } from "@arcjet/inspect";
 import type { AuthRequest } from "./auth.middleware.js";
 import type { NextFunction, Response } from "express";
 import { ENV } from "../config/env.config.js";
+import { logger } from "../config/logger.config.js";
 
 export const arcjetProtection = (ajInstance: any) => {
 	return async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -42,7 +43,7 @@ export const arcjetProtection = (ajInstance: any) => {
 
 			next();
 		} catch (error) {
-			console.log("Arcjet Middleware Error:", error);
+			logger.warn({ err: error }, "Arcjet middleware error — failing open");
 			next();
 		}
 	};

@@ -1,6 +1,10 @@
+import { randomUUID } from "node:crypto";
 import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
+import mongoose from "mongoose";
+import { pinoHttp } from "pino-http";
 import { ENV } from "./config/env.config.js";
+import { logger } from "./config/logger.config.js";
 import { allowedOrigins, app } from "./config/socket.config.js";
 import { originValidator } from "./middlewares/origin.middleware.js";
 import authRoutes from "./routes/auth.routes.js";
@@ -19,13 +23,59 @@ if (ENV.NODE_ENV === "production") {
 	app.set("trust proxy", 1);
 }
 
+// Structured request logging with a per-request id (echoed as x-request-id).
+app.use(
+	pinoHttp({
+		logger,
+		genReqId: (req, res) => {
+			const header = req.headers["x-request-id"];
+			const id =
+				typeof header === "string" && header ? header : randomUUID();
+			res.setHeader("x-request-id", id);
+			return id;
+		},
+		autoLogging: {
+			// Probe traffic would otherwise flood logs on every warm-up poll.
+			ignore: (req) => req.url === "/health" || req.url === "/ready",
+		},
+		customLogLevel: (_req, res, err) =>
+			err || res.statusCode >= 500
+				? "error"
+				: res.statusCode >= 400
+					? "warn"
+					: "info",
+	}),
+);
+
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(originValidator(allowedOrigins));
 
+// Liveness: fast, no dependencies (used for cold-start warm-up).
 app.get("/health", (_, res) => {
 	res.json({ status: "ok", message: "ThreadX API is running" });
+});
+
+// Readiness: verifies the database is reachable before reporting healthy.
+app.get("/ready", async (_req, res) => {
+	if (mongoose.connection.readyState !== 1) {
+		return res.status(503).json({
+			status: "unavailable",
+			database: "disconnected",
+		});
+	}
+
+	try {
+		await mongoose.connection.db?.admin().ping();
+		return res.json({ status: "ok", database: "connected" });
+	} catch (error) {
+		logger.error({ err: error }, "Readiness check failed");
+		return res.status(503).json({
+			status: "unavailable",
+			database: "unreachable",
+		});
+	}
 });
 
 app.use("/api/auth", authRoutes);
@@ -71,7 +121,7 @@ app.use(
 			});
 		}
 
-		console.error(err.stack);
+		logger.error({ err }, "Unhandled error");
 
 		res.status(500).json({
 			success: false,

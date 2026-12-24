@@ -7,6 +7,7 @@ import {
 	type AuthenticatedSocket,
 } from "../middlewares/socket.auth.middleware.js";
 import { ENV } from "./env.config.js";
+import { logger } from "./logger.config.js";
 import Conversation from "../models/conversation.model.js";
 
 const app = express();
@@ -26,8 +27,8 @@ const prodOrigins = [ENV.CLIENT_URL, ENV.SERVER_URL].filter(
 const isProduction = ENV.NODE_ENV === "production";
 
 if (isProduction && prodOrigins.length === 0) {
-	console.error(
-		"WARNING: No CORS origins configured for production. Set CLIENT_URL or SERVER_URL.",
+	logger.warn(
+		"No CORS origins configured for production. Set CLIENT_URL or SERVER_URL.",
 	);
 }
 
@@ -150,7 +151,7 @@ const broadcastTyping = async (
 			}
 		}
 	} catch (error) {
-		console.error("Error broadcasting typing state:", error);
+		logger.error({ err: error }, "Error broadcasting typing state");
 	}
 };
 

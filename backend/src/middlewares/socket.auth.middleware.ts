@@ -1,6 +1,7 @@
 import cookie from "cookie";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import { ENV } from "../config/env.config.js";
+import { logger } from "../config/logger.config.js";
 import User from "../models/user.model.js";
 import type { NextFunction } from "express";
 import type { Socket } from "socket.io";
@@ -30,7 +31,7 @@ export const socketAuthMiddleware = async (
 		}
 
 		if (!token) {
-			console.log(
+			logger.warn(
 				"Socket connection rejected: No token found in cookies or auth",
 			);
 			return next(new Error("Unauthorized - No Token Provided"));
@@ -43,19 +44,20 @@ export const socketAuthMiddleware = async (
 
 		const user = await User.findById(decoded.id).select("-password -__v");
 		if (!user) {
-			console.log("Socket connection rejected: User not found");
+			logger.warn("Socket connection rejected: User not found");
 			return next(new Error("User not found"));
 		}
 
 		socket.user = user;
 		socket.userId = user._id.toString();
 
-		console.log(
-			`Socket authenticated for user: ${user.firstName} ${user.lastName} (${user._id})`,
+		logger.debug(
+			{ userId: socket.userId },
+			`Socket authenticated for user: ${user.firstName} ${user.lastName}`,
 		);
 		next();
 	} catch (error: unknown) {
-		console.log("Error in socket authentication:", error);
+		logger.warn({ err: error }, "Error in socket authentication");
 		next(new Error("Unauthorized - Authentication failed"));
 	}
 };

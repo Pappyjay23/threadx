@@ -27,6 +27,29 @@ describe("app-level error handling", () => {
 	});
 });
 
+describe("health probes & request ids", () => {
+	it("answers /health and echoes x-request-id", async () => {
+		const generated = await request(app).get("/health");
+		expect(generated.status).toBe(200);
+		expect(generated.body.status).toBe("ok");
+		expect(generated.headers["x-request-id"]).toBeTruthy();
+
+		const supplied = await request(app)
+			.get("/health")
+			.set("x-request-id", "req-123");
+		expect(supplied.headers["x-request-id"]).toBe("req-123");
+	});
+
+	it("reports /ready unavailable without a database connection", async () => {
+		const res = await request(app).get("/ready");
+		expect(res.status).toBe(503);
+		expect(res.body).toEqual({
+			status: "unavailable",
+			database: "disconnected",
+		});
+	});
+});
+
 describe("isAllowedOrigin (development/test mode)", () => {
 	it("allows loopback origins on any port and non-browser requests", () => {
 		expect(isAllowedOrigin(undefined)).toBe(true);

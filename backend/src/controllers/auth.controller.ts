@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import z from "zod";
 import { OAuth2Client } from "google-auth-library";
 import { ENV } from "../config/env.config.js";
+import { logger } from "../config/logger.config.js";
 import type { AuthRequest } from "../middlewares/auth.middleware.js";
 import RefreshToken from "../models/refreshToken.model.js";
 import User from "../models/user.model.js";
@@ -128,7 +129,7 @@ export const signup = async (req: AuthRequest, res: Response) => {
 		try {
 			await sendWelcomeEmail(user.email, user.firstName, ENV.CLIENT_URL || "");
 		} catch (error) {
-			console.error("Error sending welcome email:", error);
+			logger.error({ err: error }, "Error sending welcome email");
 		}
 	} catch (error: unknown) {
 		if (error instanceof z.ZodError) {
@@ -148,7 +149,7 @@ export const signup = async (req: AuthRequest, res: Response) => {
 			return sendErrorResponse(res, 409, "Email already in use");
 		}
 
-		console.error("Error in signup:", error);
+		logger.error({ err: error }, "Error in signup");
 		sendErrorResponse(res, 500, "Error creating account");
 	}
 };
@@ -189,7 +190,7 @@ export const login = async (req: AuthRequest, res: Response) => {
 			return sendErrorResponse(res, 400, "Validation failed", errors);
 		}
 
-		console.error("Error in login:", error);
+		logger.error({ err: error }, "Error in login");
 		sendErrorResponse(res, 500, "Error logging in");
 	}
 };
@@ -247,7 +248,7 @@ export const googleAuth = async (req: Request, res: Response) => {
 					ENV.CLIENT_URL || "",
 				);
 			} catch (error) {
-				console.error("Error sending welcome email:", error);
+				logger.error({ err: error }, "Error sending welcome email");
 			}
 		}
 
@@ -269,7 +270,7 @@ export const googleAuth = async (req: Request, res: Response) => {
 			return sendErrorResponse(res, 400, "Validation failed", errors);
 		}
 
-		console.error("Error in googleAuth:", error);
+		logger.error({ err: error }, "Error in googleAuth");
 		sendErrorResponse(res, 500, "Error authenticating with Google");
 	}
 };
@@ -390,7 +391,7 @@ export const refresh = async (req: Request, res: Response) => {
 			accessToken: newAccessToken,
 		});
 	} catch (error) {
-		console.error("Error in refresh:", error);
+		logger.error({ err: error }, "Error in refresh");
 		clearRefreshCookie();
 		sendErrorResponse(res, 500, "Error refreshing token");
 	}
@@ -430,7 +431,7 @@ export const forgotPassword = async (req: Request, res: Response) => {
 				if (createdTokenHash) {
 					await PasswordResetToken.deleteOne({ tokenHash: createdTokenHash });
 				}
-				console.error("Error processing password reset email:", error);
+				logger.error({ err: error }, "Error processing password reset email");
 			}
 		}
 
@@ -443,7 +444,7 @@ export const forgotPassword = async (req: Request, res: Response) => {
 			return sendErrorResponse(res, 400, "Validation failed", errors);
 		}
 
-		console.error("Error in forgotPassword:", error);
+		logger.error({ err: error }, "Error in forgotPassword");
 		return sendErrorResponse(
 			res,
 			500,
@@ -486,7 +487,7 @@ export const resetPassword = async (req: Request, res: Response) => {
 		try {
 			await sendPasswordResetConfirmationEmail(user.email, user.firstName);
 		} catch (error) {
-			console.error("Error sending password reset confirmation email:", error);
+			logger.error({ err: error }, "Error sending password reset confirmation email");
 		}
 
 		sendSuccessResponse(res, 200, "Password reset successful");
@@ -498,7 +499,7 @@ export const resetPassword = async (req: Request, res: Response) => {
 			return sendErrorResponse(res, 400, "Validation failed", errors);
 		}
 
-		console.error("Error in resetPassword:", error);
+		logger.error({ err: error }, "Error in resetPassword");
 		sendErrorResponse(res, 500, "Error resetting password");
 	}
 };
@@ -546,7 +547,7 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
 			user: updatedUser,
 		});
 	} catch (error) {
-		console.log("Error in updateProfile:", error);
+		logger.error({ err: error }, "Error in updateProfile");
 		res.status(500).json({ message: "Internal server error" });
 	}
 };

@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { ENV } from "./env.config.js";
+import { logger } from "./logger.config.js";
 
 const CONNECT_ATTEMPTS = 3;
 const RETRY_DELAYS_MS = [2_000, 4_000];
@@ -25,14 +26,15 @@ export const connectDB = async () => {
 			await mongoose.connect(ENV.MONGODB_URI, {
 				serverSelectionTimeoutMS: SERVER_SELECTION_TIMEOUT_MS,
 			});
-			console.log("Connected to MongoDB");
+			logger.info("Connected to MongoDB");
 			return;
 		} catch (error) {
 			lastError = error;
 			const retryDelay = RETRY_DELAYS_MS[attempt - 1];
 
 			if (attempt < CONNECT_ATTEMPTS && retryDelay !== undefined) {
-				console.error(
+				logger.warn(
+					{ err: error, attempt, maxAttempts: CONNECT_ATTEMPTS },
 					`MongoDB connection attempt ${attempt}/${CONNECT_ATTEMPTS} failed — retrying in ${retryDelay / 1000}s`,
 				);
 				await mongoose.disconnect().catch(() => {});
