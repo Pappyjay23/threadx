@@ -255,6 +255,9 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 			scrollToBottom("instant");
 			setHasInitialScrolled(true);
 		}, 100);
+		// Intentionally keyed only on the message list: re-running when read
+		// state or scroll flags change would re-snap the viewport mid-session.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [messages]);
 
 	// Load older messages when top sentinel is visible
@@ -319,8 +322,10 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 		<div className='flex-1 flex-col bg-workspace-noise h-full relative flex z-20'>
 			<div className='border-b border-primary/10 backdrop-blur-md'>
 				<div className='p-4 flex items-center justify-between gap-3'>
-					<div
-						className='flex items-center gap-3 cursor-pointer group shrink-0'
+					<button
+						type='button'
+						className='flex items-center gap-3 cursor-pointer group shrink-0 text-left'
+						aria-label='Open conversation details'
 						onClick={() => setShowProfile(true)}>
 						<PresenceAvatar
 							isOnline={!!isOnline}
@@ -352,10 +357,13 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 												.join(", ") || "Group"}
 							</span>
 						</div>
-					</div>
+					</button>
 
 					<div className='flex items-center gap-1 md:gap-2'>
 						<button
+							type='button'
+							aria-label='Search messages'
+							aria-expanded={isSearchOpen}
 							onClick={() => {
 								setIsSearchOpen((prev) => !prev);
 								if (isSearchOpen) setMessageSearch("");
@@ -369,6 +377,8 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 						</button>
 
 						<button
+							type='button'
+							aria-label='Close conversation'
 							onClick={onCloseChat}
 							className='p-2 text-foreground border border-transparent hover:border-primary/50 rounded-full hover:bg-white/5 transition-all duration-500 ease-in-out cursor-pointer shrink-0'>
 							<FiX className='text-xs md:text-sm' />
@@ -390,10 +400,13 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 							value={messageSearch}
 							onChange={(e) => setMessageSearch(e.target.value)}
 							placeholder='Search messages...'
+							aria-label='Search messages'
 							className='w-full bg-white/5 border border-primary/20 rounded-full py-1.5 pl-8 pr-8 text-[10px] md:text-xs text-white/80 placeholder:text-foreground/30 focus:outline-none focus:border-primary/50 transition-colors'
 						/>
 						{messageSearch && (
 							<button
+								type='button'
+								aria-label='Clear message search'
 								onClick={() => setMessageSearch("")}
 								className='absolute right-7 text-foreground/40 hover:text-white transition-colors cursor-pointer'>
 								<IoCloseOutline className='text-sm' />
@@ -406,6 +419,8 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 			{/* Messages Viewport */}
 			<div
 				ref={scrollContainerRef}
+				role='log'
+				aria-label='Messages'
 				onContextMenu={handleWorkspaceContextMenu}
 				className='flex-1 overflow-y-auto p-4 space-y-1 relative'>
 				<div ref={topSentinelRef} className='py-1'>

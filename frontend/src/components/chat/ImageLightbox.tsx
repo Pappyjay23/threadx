@@ -15,14 +15,17 @@ const ImageLightbox = ({ src, alt, isOpen, onClose }: ImageLightboxProps) => {
 
 	useEffect(() => {
 		if (!isOpen) return;
+		const previouslyFocused = document.activeElement as HTMLElement | null;
 		const handleKeyDown = (e: KeyboardEvent) => {
 			if (e.key === "Escape") onClose();
 		};
 		document.addEventListener("keydown", handleKeyDown);
 		document.body.style.overflow = "hidden";
+		closeButtonRef.current?.focus();
 		return () => {
 			document.removeEventListener("keydown", handleKeyDown);
 			document.body.style.overflow = "";
+			previouslyFocused?.focus?.();
 		};
 	}, [isOpen, onClose]);
 
@@ -51,12 +54,17 @@ const ImageLightbox = ({ src, alt, isOpen, onClose }: ImageLightboxProps) => {
 		<>
 			{/* Backdrop */}
 			<div
+				aria-hidden='true'
 				className='fixed inset-0 z-9998 bg-black/80 backdrop-blur-sm transition-opacity duration-300'
 				onClick={onClose}
 			/>
 
 			{/* Lightbox */}
-			<div className='fixed inset-0 z-9999 flex items-center justify-center p-4 pointer-events-none'>
+			<div
+				role='dialog'
+				aria-modal='true'
+				aria-label='Image preview'
+				className='fixed inset-0 z-9999 flex items-center justify-center p-4 pointer-events-none'>
 				<div
 					className='relative pointer-events-auto max-w-3xl w-full'
 					onClick={(e) => e.stopPropagation()}>

@@ -5,6 +5,7 @@ import App from "./App.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import { GoogleOAuthProvider } from "@react-oauth/google";
+import ErrorBoundary from "@/components/shared/ErrorBoundary";
 import { googleClientId, hasGoogleAuth } from "@/config/env";
 
 const queryClient = new QueryClient({
@@ -31,7 +32,7 @@ const appContent = hasGoogleAuth ? (
 createRoot(document.getElementById("root")!).render(
 	<StrictMode>
 		<QueryClientProvider client={queryClient}>
-			{appContent}
+			<ErrorBoundary>{appContent}</ErrorBoundary>
 			<Toaster
 				theme='dark'
 				position='top-center'

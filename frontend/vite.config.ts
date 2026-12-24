@@ -17,15 +17,32 @@ export default defineConfig({
 			includeAssets: ["favicon.ico", "apple-touch-icon.png"],
 
 			manifest: {
+				id: "/",
 				name: "ThreadX",
 				short_name: "ThreadX",
 				description:
 					"A real-time messaging workspace for structured conversations and collaboration.",
+				lang: "en",
+				dir: "ltr",
 				start_url: "/",
+				scope: "/",
 				display: "standalone",
 				background_color: "#100D22",
 				theme_color: "#100D22",
 				orientation: "portrait",
+				categories: ["productivity", "social"],
+				shortcuts: [
+					{
+						name: "Open workspace",
+						short_name: "Workspace",
+						url: "/",
+					},
+					{
+						name: "Sign in",
+						short_name: "Sign in",
+						url: "/login",
+					},
+				],
 				icons: [
 					{
 						src: "/icon-192x192.png",

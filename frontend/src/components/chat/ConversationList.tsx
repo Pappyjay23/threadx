@@ -158,18 +158,25 @@ const ConversationList = ({
 				</h1>
 				<div className='flex items-center gap-2'>
 					<button
+						type='button'
 						onClick={() => setIsCreateGroupModalOpen(true)}
 						title='New Group'
+						aria-label='New group'
 						className='p-2 text-foreground border border-transparent hover:border-primary/50 rounded-full hover:bg-white/5 transition-all duration-500 ease-in-out cursor-pointer'>
 						<MdGroupAdd className='text-lg' />
 					</button>
 					<button
+						type='button'
 						onClick={() => setActiveTab("contacts")}
 						title='New Chat'
+						aria-label='New chat'
 						className='p-2 text-foreground border border-transparent hover:border-primary/50 rounded-full hover:bg-white/5 transition-all duration-500 ease-in-out cursor-pointer'>
 						<FiPlus className='text-base' />
 					</button>
 					<button
+						type='button'
+						aria-label='Search chats'
+						aria-expanded={isSearchOpen}
 						onClick={() => {
 							setIsSearchOpen(!isSearchOpen);
 							setTimeout(() => searchRef.current?.focus(), 50);
@@ -201,6 +208,8 @@ const ConversationList = ({
 					/>
 					{searchQuery && (
 						<button
+							type='button'
+							aria-label='Clear chat search'
 							onClick={handleCloseSearch}
 							className='absolute right-3 p-1 rounded-full hover:bg-white/10 text-foreground/50 hover:text-white transition-colors cursor-pointer'>
 							<IoCloseOutline className='text-base' />
@@ -220,6 +229,16 @@ const ConversationList = ({
 						return (
 							<div
 								key={chat.id}
+								role='button'
+								tabIndex={0}
+								aria-label={`Open chat with ${chat.name}`}
+								aria-current={isActive ? "true" : undefined}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" || e.key === " ") {
+										e.preventDefault();
+										handleChatClick(chat);
+									}
+								}}
 								onClick={() => handleChatClick(chat)}
 								onMouseEnter={() => prefetchMessages(chat.id)}
 								onTouchStart={(e) => handleTouchStart(e, chat)}
@@ -277,9 +296,10 @@ const ConversationList = ({
 
 									{/* Three-dot menu button — visible on hover (desktop) */}
 									<button
+										type='button'
 										onClick={(e) => handleMenuButtonClick(e, chat)}
 										className='hidden md:flex opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-white/10 transition-all duration-150 cursor-pointer shrink-0'
-										aria-label='Chat menu'>
+										aria-label={`Chat menu for ${chat.name}`}>
 										<FiMoreVertical className='text-sm text-foreground/50' />
 									</button>
 								</div>

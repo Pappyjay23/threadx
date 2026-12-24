@@ -61,9 +61,13 @@ const FloatingSidebar = ({ activeTab, setActiveTab }: FloatingSidebarProps) => {
 
 	return (
 		<div className='lg:h-full lg:w-20 z-30 flex lg:flex-col items-center justify-center px-4 py-2 lg:px-8'>
-			<div className='bg-muted/50 rounded-[100px] p-1 border border-primary/10'>
+			<nav
+				aria-label='Workspace navigation'
+				className='bg-muted/50 rounded-[100px] p-1 border border-primary/10'>
 				<div className='bg-muted/70 rounded-[100px] p-1 flex flex-row lg:flex-col items-center gap-2'>
 					<button
+						type='button'
+						aria-label='ThreadX home'
 						onClick={() => setActiveTab("chats")}
 						className='p-0.5 rounded-full text-white/40 hover:text-white/80 hover:bg-white/5 transition-all duration-300 ease-in-out cursor-pointer border-primary/50 border'>
 						<LazyImage
@@ -76,6 +80,9 @@ const FloatingSidebar = ({ activeTab, setActiveTab }: FloatingSidebarProps) => {
 					{navItems.map((item) => (
 						<button
 							key={item.key}
+							type='button'
+							aria-label={item.label}
+							aria-current={item.active ? "page" : undefined}
 							onClick={item.onClick}
 							className={`relative group flex items-center justify-center p-3 rounded-full transition-all duration-300 ease-in-out cursor-pointer ${
 								item.active
@@ -93,6 +100,9 @@ const FloatingSidebar = ({ activeTab, setActiveTab }: FloatingSidebarProps) => {
 					))}
 
 					<button
+						type='button'
+						aria-label='Profile'
+						aria-current={activeTab === "profile" ? "page" : undefined}
 						onClick={() => setActiveTab("profile")}
 						className='relative group p-0.5 rounded-full text-white/40 hover:text-white/80 hover:bg-white/5 transition-all duration-300 ease-in-out cursor-pointer border-primary/50 border-[0.5px]'>
 						{user?.picture ? (
@@ -132,6 +142,8 @@ const FloatingSidebar = ({ activeTab, setActiveTab }: FloatingSidebarProps) => {
 					</button>
 
 					<button
+						type='button'
+						aria-label='Log out'
 						onClick={async () => {
 							await logout();
 							navigate("/login");
@@ -146,7 +158,7 @@ const FloatingSidebar = ({ activeTab, setActiveTab }: FloatingSidebarProps) => {
 						</span>
 					</button>
 				</div>
-			</div>
+			</nav>
 		</div>
 	);
 };

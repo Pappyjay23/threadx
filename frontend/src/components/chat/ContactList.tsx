@@ -94,6 +94,8 @@ const ContactList = ({ onSelectChat }: ContactListProps) => {
 					/>
 					{searchQuery && (
 						<button
+							type='button'
+							aria-label='Clear contact search'
 							onClick={() => setSearchQuery("")}
 							className='absolute right-3 p-1 rounded-full hover:bg-white/10 text-foreground/50 hover:text-white transition-colors cursor-pointer'>
 							<IoCloseOutline className='text-base' />
@@ -110,6 +112,15 @@ const ContactList = ({ onSelectChat }: ContactListProps) => {
 						{contacts.map((contact) => (
 							<div
 								key={contact.id}
+								role='button'
+								tabIndex={0}
+								aria-label={`Message ${contact.name}`}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" || e.key === " ") {
+										e.preventDefault();
+										handleContactClick(contact);
+									}
+								}}
 								onClick={() => handleContactClick(contact)}
 								className='flex items-center gap-3 p-3 rounded-md cursor-pointer transition-all duration-300 ease-in-out border border-transparent hover:bg-white/5'>
 								<PresenceAvatar

@@ -23,7 +23,7 @@ const DashboardPage = () => {
 			setActiveChatId(undefined);
 		}
 		tabChangedByNavRef.current = false;
-	}, [activeTab]);
+	}, [activeTab, setActiveChatId]);
 
 	useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {

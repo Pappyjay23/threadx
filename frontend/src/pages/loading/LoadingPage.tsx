@@ -2,7 +2,11 @@ import LazyImage from "@/components/chat/LazyImage";
 
 const LoadingPage = () => {
 	return (
-		<div className='relative min-h-svh bg-[#060415] text-white flex flex-col items-center justify-center overflow-hidden'>
+		<div
+			role='status'
+			aria-live='polite'
+			aria-label='Loading ThreadX'
+			className='relative min-h-svh bg-[#060415] text-white flex flex-col items-center justify-center overflow-hidden'>
 			<div className='absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-87.5 h-87.5 bg-[#7556d3]/10 rounded-full blur-[100px] pointer-events-none' />
 
 			<div className='relative flex flex-col items-center z-10 space-y-6'>
