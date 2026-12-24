@@ -1,4 +1,10 @@
 import { useAuthStore } from "@/store/useAuthStore";
+import {
+	useChatsQuery,
+	useMarkAsRead,
+	useMessagesQuery,
+	useSendMessage,
+} from "@/hooks/useChatQueries";
 import useChatStore from "@/store/useChatStore";
 import { useEffect, useRef, useState } from "react";
 import { FiArrowDown, FiMessageSquare, FiSearch, FiX } from "react-icons/fi";
@@ -21,22 +27,36 @@ interface ChatActiveAreaProps {
 }
 
 const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
-	const {
-		selectedChat,
-		messages,
-		messagesHasMore,
-		isMessagesLoading,
-		isLoadingMoreMessages,
-		lastReadAt,
-		getMessages,
-		loadMoreMessages,
-		sendMessage,
-		subscribeToMessages,
-		unsubscribeFromMessages,
-		markAsRead,
-		chats,
-	} = useChatStore();
+	const storedSelectedChat = useChatStore((state) => state.selectedChat);
 	const { user, onlineUsers } = useAuthStore();
+
+	const { data: chats = [] } = useChatsQuery();
+	// Prefer the live chat-list entry (keeps group members/typing fresh) and
+	// fall back to the synthetic entry created when starting from a contact.
+	const selectedChat =
+		chats.find(
+			(chat) =>
+				chat.id === chatId ||
+				(chat.type === "direct" && chat.partnerId === chatId),
+		) ??
+		(storedSelectedChat &&
+		(storedSelectedChat.id === chatId ||
+			storedSelectedChat.partnerId === chatId)
+			? storedSelectedChat
+			: null);
+
+	const {
+		messages,
+		lastReadAt,
+		hasMore: messagesHasMore,
+		isLoading: isMessagesLoading,
+		isLoadingMore: isLoadingMoreMessages,
+		loadMore,
+	} = useMessagesQuery(chatId);
+	// `mutate` is referentially stable; the mutation object itself changes
+	// every render and must never be an effect dependency.
+	const markAsRead = useMarkAsRead().mutate;
+	const sendMessage = useSendMessage(chatId);
 
 	const isDirect = selectedChat?.type === "direct";
 	const isOnline =
@@ -118,18 +138,12 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 		if (chatId) {
 			isInitialLoad.current = true;
 			setHasInitialScrolled(false);
-			getMessages(chatId);
-			subscribeToMessages();
 			setShowProfile(false);
 			setIsSearchOpen(false);
 			setMessageSearch("");
 			setShowScrollButton(false);
 		}
-
-		return () => {
-			unsubscribeFromMessages();
-		};
-	}, [chatId, getMessages, subscribeToMessages, unsubscribeFromMessages]);
+	}, [chatId]);
 
 	// Mark as read AFTER messages are loaded and scrolled
 	useEffect(() => {
@@ -241,6 +255,9 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 			scrollToBottom("instant");
 			setHasInitialScrolled(true);
 		}, 100);
+		// Intentionally keyed only on the message list: re-running when read
+		// state or scroll flags change would re-snap the viewport mid-session.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [messages]);
 
 	// Load older messages when top sentinel is visible
@@ -259,7 +276,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 				const container = scrollContainerRef.current;
 				const prevScrollHeight = container?.scrollHeight ?? 0;
 
-				await loadMoreMessages(chatId!);
+				await loadMore();
 
 				requestAnimationFrame(() => {
 					if (container) {
@@ -272,7 +289,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 
 		observer.observe(topSentinelRef.current);
 		return () => observer.disconnect();
-	}, [chatId, messagesHasMore, isLoadingMoreMessages, loadMoreMessages]);
+	}, [chatId, messagesHasMore, isLoadingMoreMessages, loadMore]);
 
 	// Focus search input when opened
 	useEffect(() => {
@@ -305,8 +322,10 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 		<div className='flex-1 flex-col bg-workspace-noise h-full relative flex z-20'>
 			<div className='border-b border-primary/10 backdrop-blur-md'>
 				<div className='p-4 flex items-center justify-between gap-3'>
-					<div
-						className='flex items-center gap-3 cursor-pointer group shrink-0'
+					<button
+						type='button'
+						className='flex items-center gap-3 cursor-pointer group shrink-0 text-left'
+						aria-label='Open conversation details'
 						onClick={() => setShowProfile(true)}>
 						<PresenceAvatar
 							isOnline={!!isOnline}
@@ -338,10 +357,13 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 												.join(", ") || "Group"}
 							</span>
 						</div>
-					</div>
+					</button>
 
 					<div className='flex items-center gap-1 md:gap-2'>
 						<button
+							type='button'
+							aria-label='Search messages'
+							aria-expanded={isSearchOpen}
 							onClick={() => {
 								setIsSearchOpen((prev) => !prev);
 								if (isSearchOpen) setMessageSearch("");
@@ -355,6 +377,8 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 						</button>
 
 						<button
+							type='button'
+							aria-label='Close conversation'
 							onClick={onCloseChat}
 							className='p-2 text-foreground border border-transparent hover:border-primary/50 rounded-full hover:bg-white/5 transition-all duration-500 ease-in-out cursor-pointer shrink-0'>
 							<FiX className='text-xs md:text-sm' />
@@ -376,10 +400,13 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 							value={messageSearch}
 							onChange={(e) => setMessageSearch(e.target.value)}
 							placeholder='Search messages...'
+							aria-label='Search messages'
 							className='w-full bg-white/5 border border-primary/20 rounded-full py-1.5 pl-8 pr-8 text-[10px] md:text-xs text-white/80 placeholder:text-foreground/30 focus:outline-none focus:border-primary/50 transition-colors'
 						/>
 						{messageSearch && (
 							<button
+								type='button'
+								aria-label='Clear message search'
 								onClick={() => setMessageSearch("")}
 								className='absolute right-7 text-foreground/40 hover:text-white transition-colors cursor-pointer'>
 								<IoCloseOutline className='text-sm' />
@@ -392,6 +419,8 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 			{/* Messages Viewport */}
 			<div
 				ref={scrollContainerRef}
+				role='log'
+				aria-label='Messages'
 				onContextMenu={handleWorkspaceContextMenu}
 				className='flex-1 overflow-y-auto p-4 space-y-1 relative'>
 				<div ref={topSentinelRef} className='py-1'>
@@ -514,9 +543,22 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 			)}
 
 			<ChatInput
-				onSendMessage={(text, imageFile, imagePreview) =>
-					sendMessage({ text }, imageFile, imagePreview)
-				}
+				onSendMessage={(text, imageFile, imagePreview) => {
+					const tempId = `temp-${Date.now()}`;
+					// Read before ChatInput clears the reply target right after this call.
+					const replyingTo = useChatStore.getState().replyingTo;
+					void sendMessage
+						.mutateAsync({
+							text,
+							imageFile,
+							imagePreview,
+							replyTo: replyingTo,
+							tempId,
+						})
+						.catch(() => {
+							// Failure toast is handled inside the mutation.
+						});
+				}}
 			/>
 
 			<ChatProfilePanel

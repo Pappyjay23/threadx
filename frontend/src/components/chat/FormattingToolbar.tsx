@@ -55,6 +55,7 @@ const FormattingToolbar = ({ position, onFormat, onClose }: FormattingToolbarPro
             onClose();
           }}
           title={`${label} — ${hint}`}
+          aria-label={label}
           className='p-1.5 text-foreground/60 hover:text-white hover:bg-primary/10 border border-transparent hover:border-primary/20 rounded-md transition-all duration-200 cursor-pointer'>
           <Icon className='h-3.5 w-3.5' />
         </button>

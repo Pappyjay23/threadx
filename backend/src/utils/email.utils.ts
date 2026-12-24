@@ -1,4 +1,5 @@
 import { ENV } from "../config/env.config.js";
+import { logger } from "../config/logger.config.js";
 import { sender, transporter } from "../config/nodemailer.config.js";
 import { resendClient, resendSender } from "../config/resend.config.js";
 import {
@@ -12,6 +13,9 @@ const sendMail = async (
 	targetEmail: string,
 	html: string,
 ) => {
+	// Never send real email from automated tests.
+	if (ENV.NODE_ENV === "test") return;
+
 	if (ENV.NODE_ENV === "development") {
 		const info = await transporter.sendMail({
 			from: `${sender.name} <${sender.email}>`,
@@ -20,8 +24,12 @@ const sendMail = async (
 			html,
 		});
 
-		console.log("Nodemailer Success:", info.messageId);
+		logger.info({ messageId: info.messageId }, "Email sent via Nodemailer");
 		return;
+	}
+
+	if (!resendClient) {
+		throw new Error("RESEND_API_KEY is not configured");
 	}
 
 	const { data, error } = await resendClient.emails.send({
@@ -35,7 +43,7 @@ const sendMail = async (
 		throw new Error(error.message || "Failed to send email");
 	}
 
-	console.log("Resend Success:", data.id);
+	logger.info({ messageId: data?.id }, "Email sent via Resend");
 };
 
 export const sendWelcomeEmail = async (
@@ -50,7 +58,7 @@ export const sendWelcomeEmail = async (
 			createWelcomeEmailTemplate(userName, clientURL),
 		);
 	} catch (error) {
-		console.error("Error while sending welcome email:", error);
+		logger.error({ err: error }, "Error while sending welcome email");
 	}
 };
 

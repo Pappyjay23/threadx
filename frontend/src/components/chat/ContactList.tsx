@@ -1,5 +1,9 @@
+import {
+	useContactsQuery,
+	useDebouncedValue,
+} from "@/hooks/useChatQueries";
 import useChatStore from "@/store/useChatStore";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FiSearch } from "react-icons/fi";
 import { IoCloseOutline } from "react-icons/io5";
 import { RxPeople } from "react-icons/rx";
@@ -14,35 +18,20 @@ interface ContactListProps {
 	onSelectChat: (id: string) => void;
 }
 
-const DEBOUNCE_MS = 350;
-
 const ContactList = ({ onSelectChat }: ContactListProps) => {
 	const [searchQuery, setSearchQuery] = useState("");
-	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const debouncedSearch = useDebouncedValue(searchQuery);
 	const sentinelRef = useRef<HTMLDivElement>(null);
 
 	const { onlineUsers } = useAuthStore();
+	const setSelectedChat = useChatStore((state) => state.setSelectedChat);
 	const {
 		contacts,
-		contactsHasMore,
-		isContactsLoading,
-		isLoadingMoreContacts,
-		getContacts,
-		loadMoreContacts,
-		setSelectedChat,
-	} = useChatStore();
-
-	useEffect(() => {
-		getContacts(1, "");
-	}, []);
-
-	const handleSearch = useCallback((value: string) => {
-		setSearchQuery(value);
-		if (debounceRef.current) clearTimeout(debounceRef.current);
-		debounceRef.current = setTimeout(() => {
-			getContacts(1, value);
-		}, DEBOUNCE_MS);
-	}, []);
+		isLoading: isContactsLoading,
+		hasNextPage: contactsHasMore,
+		isFetchingNextPage: isLoadingMoreContacts,
+		fetchNextPage,
+	} = useContactsQuery(debouncedSearch);
 
 	useEffect(() => {
 		if (!sentinelRef.current) return;
@@ -50,11 +39,11 @@ const ContactList = ({ onSelectChat }: ContactListProps) => {
 		const observer = new IntersectionObserver(
 			(entries) => {
 				if (
-					entries[0].isIntersecting &&
+					entries[0]?.isIntersecting &&
 					contactsHasMore &&
 					!isLoadingMoreContacts
 				) {
-					loadMoreContacts(searchQuery);
+					void fetchNextPage();
 				}
 			},
 			{ threshold: 0.1 },
@@ -62,7 +51,7 @@ const ContactList = ({ onSelectChat }: ContactListProps) => {
 
 		observer.observe(sentinelRef.current);
 		return () => observer.disconnect();
-	}, [contactsHasMore, isLoadingMoreContacts, searchQuery]);
+	}, [contactsHasMore, isLoadingMoreContacts, fetchNextPage]);
 
 	const handleContactClick = (contact: (typeof contacts)[0]) => {
 		const chat: Chat = {
@@ -98,14 +87,16 @@ const ContactList = ({ onSelectChat }: ContactListProps) => {
 				<div className='relative flex items-center'>
 					<Input
 						value={searchQuery}
-						onChange={(e) => handleSearch(e.target.value)}
+						onChange={(e) => setSearchQuery(e.target.value)}
 						placeholder='Search contacts...'
 						type='search'
 						className='rounded-full! border-primary/30! border w-full pr-10 text-xs!'
 					/>
 					{searchQuery && (
 						<button
-							onClick={() => handleSearch("")}
+							type='button'
+							aria-label='Clear contact search'
+							onClick={() => setSearchQuery("")}
 							className='absolute right-3 p-1 rounded-full hover:bg-white/10 text-foreground/50 hover:text-white transition-colors cursor-pointer'>
 							<IoCloseOutline className='text-base' />
 						</button>
@@ -121,6 +112,15 @@ const ContactList = ({ onSelectChat }: ContactListProps) => {
 						{contacts.map((contact) => (
 							<div
 								key={contact.id}
+								role='button'
+								tabIndex={0}
+								aria-label={`Message ${contact.name}`}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" || e.key === " ") {
+										e.preventDefault();
+										handleContactClick(contact);
+									}
+								}}
 								onClick={() => handleContactClick(contact)}
 								className='flex items-center gap-3 p-3 rounded-md cursor-pointer transition-all duration-300 ease-in-out border border-transparent hover:bg-white/5'>
 								<PresenceAvatar

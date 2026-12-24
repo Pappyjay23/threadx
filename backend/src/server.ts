@@ -1,56 +1,102 @@
-import cookieParser from "cookie-parser";
-import express, {
-	type NextFunction,
-	type Request,
-	type Response,
-} from "express";
+import "./app.js";
+import mongoose from "mongoose";
 import { connectDB } from "./config/db.config.js";
 import { ENV } from "./config/env.config.js";
-import { allowedOrigins, app, server } from "./config/socket.config.js";
-import { originValidator } from "./middlewares/origin.middleware.js";
-import authRoutes from "./routes/auth.routes.js";
-import messageRoutes from "./routes/message.routes.js";
-import userRoutes from "./routes/user.routes.js";
+import { logger } from "./config/logger.config.js";
+import { io, server } from "./config/socket.config.js";
+import { ensureDemoData } from "./scripts/seed.js";
 
 const PORT = ENV.PORT || 5001;
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+let isShuttingDown = false;
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-app.use(cookieParser());
-
-app.use(originValidator(allowedOrigins));
-
-app.get("/health", (_, res) => {
-	res.json({ status: "ok", message: "ThreadX API is running" });
+server.on("error", (error: NodeJS.ErrnoException) => {
+	if (error.code === "EADDRINUSE") {
+		logger.fatal(
+			`Port ${PORT} is already in use — another ThreadX backend is probably running. Stop it and try again.`,
+		);
+	} else {
+		logger.fatal({ err: error }, "HTTP server error");
+	}
+	process.exit(1);
 });
 
-app.use("/api/auth", authRoutes);
-app.use("/api/user", userRoutes);
-app.use("/api/messages", messageRoutes);
+const DEMO_MODE =
+	(ENV.SEED_DEMO ?? "").toLowerCase() === "true" || ENV.SEED_DEMO === "1";
 
-app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
-	if (err.message === "Not allowed by CORS") {
-		return res.status(403).json({
-			success: false,
-			message: "Origin not allowed",
-		});
+const seedDemoIfEnabled = async () => {
+	if (!DEMO_MODE) return;
+
+	try {
+		const { seeded } = await ensureDemoData();
+		logger.info(
+			{ seeded },
+			seeded
+				? "Demo workspace was stale or missing — refreshed."
+				: "Demo workspace is fresh.",
+		);
+	} catch (error) {
+		logger.error({ err: error }, "Demo workspace refresh failed");
 	}
+};
 
-	console.error(err.stack);
+/**
+ * Graceful shutdown: stop accepting connections, disconnect Socket.IO clients,
+ * then close the MongoDB connection. A hard timeout guarantees the process
+ * still exits if a connection or query hangs (e.g. during a deploy restart).
+ */
+const shutdown = (signal: NodeJS.Signals) => {
+	if (isShuttingDown) return;
+	isShuttingDown = true;
+	logger.info({ signal }, "Shutting down gracefully");
 
-	res.status(500).json({
-		success: false,
-		message: "Internal server error",
+	const forceExit = setTimeout(() => {
+		logger.error("Graceful shutdown timed out — forcing exit");
+		process.exit(1);
+	}, SHUTDOWN_TIMEOUT_MS);
+	forceExit.unref();
+
+	// `io.close()` disconnects all sockets and closes the underlying HTTP server.
+	io.close(async (error?: Error) => {
+		if (error) {
+			logger.error({ err: error }, "Failed to close Socket.IO server");
+		}
+		try {
+			await mongoose.disconnect();
+			logger.info("Shutdown complete");
+			process.exit(0);
+		} catch (disconnectError) {
+			logger.error(
+				{ err: disconnectError },
+				"Failed to disconnect MongoDB during shutdown",
+			);
+			process.exit(1);
+		}
 	});
+};
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("unhandledRejection", (reason) => {
+	logger.error({ err: reason }, "Unhandled promise rejection");
+});
+process.on("uncaughtException", (error) => {
+	logger.fatal({ err: error }, "Uncaught exception — exiting");
+	process.exit(1);
 });
 
 connectDB()
-	.then(() => {
+	.then(async () => {
+		await seedDemoIfEnabled();
+
 		server.listen(PORT, () => {
-			console.log(`Server running on port ${PORT}`);
+			logger.info({ port: PORT }, "Server running");
 		});
 	})
 	.catch((error) => {
-		console.error("Error connecting to MongoDB:", error);
+		logger.fatal(
+			{ err: error },
+			`Failed to connect to MongoDB — exiting: ${error instanceof Error ? error.message : String(error)}`,
+		);
 		process.exit(1);
 	});

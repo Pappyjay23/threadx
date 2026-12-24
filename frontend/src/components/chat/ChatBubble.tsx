@@ -1,4 +1,5 @@
 import type { Message, PopulatedSender } from "@/types/chat";
+import { useDeleteMessage } from "@/hooks/useChatQueries";
 import useChatStore from "@/store/useChatStore";
 import { useState } from "react";
 import DeleteConfirmDialog from "./DeleteConfirmDialog";
@@ -21,12 +22,17 @@ const ChatBubble = ({
 	searchQuery = "",
 	isLastMessage,
 }: ChatBubbleProps) => {
-	const { deleteMessage, setReplyingTo } = useChatStore();
+	const setReplyingTo = useChatStore((state) => state.setReplyingTo);
+	const deleteMessage = useDeleteMessage();
 	const [lightboxOpen, setLightboxOpen] = useState(false);
 	const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
 	const handleConfirmDelete = async () => {
-		await deleteMessage(message._id);
+		try {
+			await deleteMessage.mutateAsync(message._id);
+		} catch {
+			// Failure toast and rollback are handled by the mutation.
+		}
 		setConfirmDeleteOpen(false);
 	};
 

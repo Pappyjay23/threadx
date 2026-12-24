@@ -1,131 +1,195 @@
 <div align="center">
   <h1>💬 ThreadX</h1>
   <p><strong>Real-time messaging — direct chats, group conversations, and everything in between.</strong></p>
+  <p>
+    <a href="https://threadx-vp.vercel.app"><strong>🚀 Try the live demo →</strong></a>
+  </p>
+  <p>
+    <a href="https://github.com/Pappyjay23/threadx/actions/workflows/ci.yml"><img src="https://github.com/Pappyjay23/threadx/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  </p>
 </div>
+
+## 🚀 Live Demo
+
+**[threadx-vp.vercel.app](https://threadx-vp.vercel.app)** — click **Try the live demo** on the landing or login page to enter a pre-seeded workspace with conversations, a group you administer, unread badges, a reply chain, and an image message. No sign-up required.
+
+| Account | Email | Password | Notes |
+| --- | --- | --- | --- |
+| **Demo** | `demo@threadx.app` | `ThreadxDemo!2026` | The one-click demo account; admin of **Product Launch** |
+| Ada | `ada@threadx.app` | `ThreadxDemo!2026` | Member of both demo groups |
+| Tobi | `tobi@threadx.app` | `ThreadxDemo!2026` | Member of **Product Launch** |
+| Maya | `maya@threadx.app` | `ThreadxDemo!2026` | Admin of **Design Crit** |
+
+**Try the real-time features yourself:** open a private/incognito window, sign in as Ada or Tobi, and chat with the Demo account in your normal window. Typing indicators, presence dots, unread counts, and optimistic message sends all flow live between the two sessions.
+
+**Why does the first load pause?** The API runs on Render's free tier, which sleeps after ~15 minutes of inactivity; waking it can take up to a minute or two. ThreadX handles that cold start explicitly: the page renders instantly, a background `/health` probe warms the API while you read, an inline note explains the wait, and every button stays usable — no blank spinners. Demo data is a shared public sandbox that resets automatically via `SEED_DEMO` (see [Demo workspace](#-demo-workspace)). Demo accounts only ever see other demo accounts.
+
+## 📸 Snapshots
+
+![ThreadX live demo workspace — seeded conversations, pinned chat and unread badges](docs/screenshots/dashboard.png)
+
+| Landing page | Sign in | Group conversation |
+| --- | --- | --- |
+| ![Landing page with the one-click live demo](docs/screenshots/landing.png) | ![Sign in page with the live demo shortcut](docs/screenshots/login.png) | ![Product Launch group with reply chain and image message](docs/screenshots/group-chat.png) |
+
+> Captured from the seeded demo workspace with `cd frontend && npm run screenshots`.
 
 ## 🌟 Overview
 
-**ThreadX** is a full-stack real-time messaging application built for seamless one-on-one and group conversations. Users sign up (or continue with Google), and immediately get access to a conversation-centric workspace: Direct chats, group rooms with admin controls, image sharing, message replies, pinned chats, and live typing indicators—all streaming over WebSocket in real time. The app pairs a fast React SPA with a secure Express API backed by MongoDB, using JWT access tokens, httpOnly refresh cookies, automatic token refresh, and Arcjet-powered security on every endpoint.
+**ThreadX** is a full-stack real-time messaging application built for seamless one-on-one and group conversations. Users sign up (or continue with Google), and immediately get access to a conversation-centric workspace: direct chats, group rooms with admin controls, image sharing, message replies, pinned chats, and live typing indicators — all streaming over WebSocket in real time. The app pairs a fast React SPA with an Express API backed by MongoDB, using JWT access tokens, rotating httpOnly refresh cookies, automatic token refresh, and Arcjet-powered security on every endpoint.
 
-## Snapshot 📸
-<img width="1920" height="1080" alt="Screenshot (50)" src="https://github.com/user-attachments/assets/fb2a86ce-b3c3-4461-a097-4be063f5c408" />
+## 🏗 Architecture
 
+```mermaid
+flowchart LR
+  subgraph Browser["Browser — React 19 SPA (Vercel)"]
+    UI[Pages & chat UI]
+    Store["Zustand UI state + TanStack Query cache"]
+    Ready[API readiness probe<br/>/health · waking → ready]
+    Axios[Axios + refresh interceptor]
+    SocketClient[Socket.IO client]
+    SW[Service worker<br/>app-shell precache]
+  end
+
+  subgraph API["API — Express 5 + Socket.IO (Render / Docker)"]
+    REST[REST routes<br/>/api/auth · /api/user · /api/messages]
+    SIO[Socket.IO gateway<br/>presence · typing · new messages]
+    Guard[Auth · origin validator · Arcjet]
+    Ops["Pino JSON logs · x-request-id<br/>/health · /ready · graceful shutdown"]
+    Seed[Demo workspace seeder<br/>SEED_DEMO on boot]
+  end
+
+  DB[(MongoDB Atlas)]
+  Media[Cloudinary]
+  Mail[Resend / SMTP]
+  Google[Google OAuth]
+
+  UI --> Store --> Ready
+  Store --> Axios --> Guard --> REST
+  Axios -- signed direct upload --> Media
+  SocketClient <--> SIO
+  REST --> DB
+  SIO --> DB
+  Guard --> DB
+  Ops -. ping .-> DB
+  Seed --> DB
+  Browser --> Google
+  REST --> Mail
+  Media -. media URLs .-> UI
+```
 
 ## 🛠 Tech Stack
 
 ### Frontend
 
-- [React 19](https://react.dev) – UI with function components and hooks.
-- [Vite 7](https://vitejs.dev/) – Lightning-fast dev server and production builds.
-- [TypeScript](https://www.typescriptlang.org/) – Typed components, stores, and API layer.
-- [Tailwind CSS v4](https://tailwindcss.com/) – Utility-first styling.
-- [React Router v7](https://reactrouter.com/) – Public vs. protected routes.
-- [Zustand](https://zustand-demo.pmnd.rs/) – Lightweight global state for auth and chat.
-- [TanStack Query](https://tanstack.com/query) – Server-state management and caching.
-- [Axios](https://axios-http.com/) – HTTP client with `Authorization` headers and refresh-retry interceptor.
-- [Socket.IO Client](https://socket.io/) – Real-time bidirectional messaging.
-- [Zod](https://zod.dev/) – Client-side schema validation.
-- [Emoji Picker React](https://github.com/ealush/emoji-picker-react) – In-chat emoji selection.
-- [React Markdown](https://github.com/remarkjs/react-markdown) – Render markdown-formatted messages.
-- [Sonner](https://sonner.emilkowal.ski/) – Toast notifications.
-- [React Icons](https://react-icons.github.io/react-icons/) – Icon set.
-- [Google OAuth (`@react-oauth/google`)](https://github.com/MomenSherif/react-oauth) – One-tap Google sign-in.
-- **PWA** – Installable, offline-capable via `vite-plugin-pwa` and Workbox.
+- [React 19](https://react.dev) – function components and hooks.
+- [Vite 7](https://vitejs.dev/) – dev server and production builds.
+- [TypeScript](https://www.typescriptlang.org/) – strict typing across components, stores, and the API layer.
+- [Tailwind CSS v4](https://tailwindcss.com/) – utility-first styling.
+- [React Router v7](https://reactrouter.com/) – public vs. protected routes.
+- [TanStack Query](https://tanstack.com/query) – server-state cache for chats, contacts and cursor-paginated messages, optimistic mutations, prefetch-on-hover, and realtime cache reconciliation from Socket.IO events.
+- [Zustand](https://zustand-demo.pmnd.rs/) – lightweight state for auth, the API readiness probe, and UI-only chat state (active chat, reply target, sound).
+- [Axios](https://axios-http.com/) – HTTP client with `Authorization` headers, a single-flight refresh interceptor, and request timeouts.
+- [Socket.IO Client](https://socket.io/) – real-time bidirectional messaging.
+- [Zod](https://zod.dev/) – client-side form validation.
+- [Emoji Picker React](https://github.com/ealush/emoji-picker-react) – in-chat emoji selection.
+- [React Markdown](https://github.com/remarkjs/react-markdown) – render markdown-formatted messages (safe by default, no raw HTML).
+- [Sonner](https://sonner.emilkowal.ski/) – toast notifications.
+- [React Icons](https://react-icons.github.io/react-icons/) – icon set.
+- [Google OAuth (`@react-oauth/google`)](https://github.com/MomenSherif/react-oauth) – optional one-tap Google sign-in.
+- **PWA** – installable, with Workbox app-shell precaching via `vite-plugin-pwa`.
 
 ### Backend
 
-- [Node.js](https://nodejs.org/) – Runtime.
+- [Node.js](https://nodejs.org/) – runtime.
 - [Express 5](https://expressjs.com/) – REST API (`/api/auth`, `/api/user`, `/api/messages`).
-- [TypeScript](https://www.typescriptlang.org/) – Typed controllers, models, and middleware.
-- [Socket.IO](https://socket.io/) – Real-time event server (online presence, typing indicators, message broadcast).
-- [MongoDB](https://www.mongodb.com/) + [Mongoose](https://mongoosejs.com/) – User, Conversation, Message, and token persistence.
-- [JWT](https://jwt.io/) – Short-lived access tokens; refresh tokens stored server-side and in httpOnly cookies.
-- [bcrypt](https://github.com/kelektiv/node.bcrypt.js) – Password hashing.
-- [Zod](https://zod.dev/) – Request body validation on create/update flows.
-- [Arcjet](https://arcjet.com/) – Bot detection, shield protection, and sliding-window rate limiting on every route (`@arcjet/node`).
-- [Cloudinary](https://cloudinary.com/) – Signed upload and storage for profile pictures and message images.
-- [Google Auth Library](https://github.com/googleapis/google-auth-library-nodejs) – Server-side Google ID token verification.
-- [Nodemailer](https://nodemailer.com/) + [Resend](https://resend.com/) – Transactional email for password-reset flows.
-- [cookie-parser](https://github.com/expressjs/cookie-parser) & [cors](https://github.com/expressjs/cors) – Cookies and cross-origin configuration for the SPA.
+- [TypeScript](https://www.typescriptlang.org/) – strict mode, typed controllers and models.
+- [Socket.IO](https://socket.io/) – real-time event server (online presence, typing indicators, message fan-out).
+- [MongoDB](https://www.mongodb.com/) + [Mongoose](https://mongoosejs.com/) – users, conversations, messages, refresh tokens, password-reset tokens.
+- [JWT](https://jwt.io/) – short-lived access tokens (kept in memory by the SPA); rotating refresh tokens stored as SHA-256 hashes with a TTL index, session families for reuse detection, and `httpOnly` cookies.
+- [bcrypt](https://github.com/kelektiv/node.bcrypt.js) – password hashing.
+- [Zod](https://zod.dev/) – request validation across auth, message and group routes, plus startup environment validation.
+- [Arcjet](https://arcjet.com/) – shield, bot detection, and sliding-window rate limiting (`@arcjet/node`).
+- [Cloudinary](https://cloudinary.com/) – signed direct uploads for profile pictures, group avatars, and message images.
+- [Google Auth Library](https://github.com/googleapis/google-auth-library-nodejs) – Google sign-in.
+- [Nodemailer](https://nodemailer.com/) + [Resend](https://resend.com/) – transactional email (SMTP in development, Resend in production).
+- [Pino](https://getpino.io/) + [pino-http](https://github.com/pinojs/pino-http) – structured JSON logs with per-request `x-request-id` correlation and redacted auth/cookie headers.
+- [cookie-parser](https://github.com/expressjs/cookie-parser) & [cors](https://github.com/expressjs/cors) – cookies and CORS for the SPA.
+- [Docker](https://www.docker.com/) – multi-stage non-root API image with a `/ready` healthcheck; Compose stack with MongoDB for local development.
 
-## 🚀 Key Features
+## ✨ Key Features
 
-- **Authentication** – Email/password sign-up and login, plus one-tap **Google OAuth**. Access token stored in a cookie; refresh token in an httpOnly cookie.
-- **Forgot / Reset Password** – Secure email-based password reset with time-limited tokens.
-- **Session resilience** – Axios interceptor calls `/auth/refresh` on 401 and retries the original request; Socket.IO reconnects and re-authenticates transparently.
-- **Direct Messaging** – One-on-one conversations with a persistent conversation thread.
-- **Group Chats** – Create named groups with a custom avatar, add/remove members, leave, or delete the group entirely.
-- **Message Replies** – Reply to any message with a linked preview; scroll-to-original on click.
-- **Image Sharing** – Send images in chat via direct Cloudinary upload with signed URL.
-- **Optimistic UI** – Messages are added to the local store immediately with a temporary ID. Once the server confirms, the temp entry is swapped for the real document. On failure the temp message is rolled back and an error toast is shown.
-- **Unread Counts & Mark as Read** – Per-conversation unread badge that clears when the chat is opened.
-- **Pin Chats** – Pin important conversations to the top of the chat list (per user).
-- **Real-time Typing Indicators** – Live "…is typing" broadcast to all participants in a conversation.
-- **Online Presence** – Live online user list pushed to all connected clients over WebSocket.
-- **Delete Messages** – Only the sender can delete their own messages; the image is removed from Cloudinary before the document is deleted, and unread counts are reconciled across all participants.
-- **Chat Deletion (soft-delete)** – Deleting a direct chat sets a per-user `hidden` flag on the Conversation document rather than removing any data. The conversation reappears automatically if a new message is sent. Group deletion (admin only) is a hard delete — all messages and Cloudinary assets are purged before the conversation document is destroyed.
-- **Profile Management** – Upload a profile picture via Cloudinary signed upload.
-- **Sound Notifications** – Toggleable in-app sound on incoming messages.
-- **PWA Support** – Installable on desktop and mobile; service worker for offline readiness.
-- **Security** – Arcjet shield, bot detection, and per-IP rate limiting on auth routes (10 req/min) and general API routes (100 req/min).
+- **One-click public demo** – a pre-seeded workspace (`demo@threadx.app` + three persona accounts) with a self-healing seed that refreshes on boot when stale, plus guardrails that keep demo and real accounts apart.
+- **Free-tier cold-start aware UX** – background `/health` probe (`waking → ready | unreachable`), pages render immediately while the API wakes, buttons show *"Waking the demo server…"*, and a retryable inline note explains the wait.
+- **Authentication** – email/password sign-up and login, plus Google sign-in with the custom-styled button when configured: the popup returns a one-time authorization code, the API exchanges it server-side with the client secret and verifies the returned ID token against our client ID and a verified email. Access tokens live in memory only; refresh tokens are rotated on every use, stored as SHA-256 hashes with a TTL index, and delivered as an `httpOnly` cookie.
+- **Refresh-token reuse detection** – every login starts a token family; replaying a consumed refresh token after a short grace window (for concurrent tabs) revokes the entire family.
+- **Forgot / Reset Password** – email-based reset with time-limited, hashed tokens. Responses never reveal whether an email exists, reset links are built only from the configured `CLIENT_URL`, and a completed reset revokes every active session.
+- **Session resilience** – the Axios interceptor calls `/auth/refresh` on 401, single-flights concurrent refreshes, and retries the original request; transient network failures keep auth state instead of logging the user out. Logout authenticates with the refresh cookie alone, so an expired access token can never trap a session.
+- **Direct Messaging** – one-on-one conversations with cursor-paginated history (30 messages per page), cached by TanStack Query and prefetched on conversation hover so reopening a chat is instant while it revalidates in the background.
+- **Group Chats** – named groups with a custom avatar; the admin can add/remove members or delete the group, and members can leave.
+- **Message Replies** – reply to any message with a linked preview; click to scroll to the original.
+- **Image Sharing** – send images in chat through signed direct Cloudinary uploads.
+- **Optimistic UI** – messages appear immediately with a temporary ID, swap to the server document on confirmation, and roll back with an error toast on failure.
+- **Unread Counts & Mark as Read** – per-conversation unread badges backed by `unreadCount` / `lastReadAt` maps; unread counts are reconciled across all participants when a message is deleted.
+- **Pin Chats** – pin conversations to the top of the chat list (per user).
+- **Real-time Typing Indicators** – live "…is typing" state broadcast to conversation participants.
+- **Online Presence** – connected user IDs pushed to all clients over WebSocket, accurate across multiple tabs/devices.
+- **Live sync everywhere** – unread counts, read receipts, message deletions, typing state, and group/member changes propagate to every participant's open tabs in real time.
+- **Delete Messages** – senders can delete their own messages; image assets are removed from Cloudinary first.
+- **Chat Deletion (soft-delete)** – deleting a direct chat sets a per-user `hidden` flag; the conversation reappears automatically when a new message arrives. Group deletion (admin only) is a hard delete that purges messages and Cloudinary assets.
+- **Profile Management** – upload a profile picture via signed Cloudinary upload.
+- **Sound Notifications** – toggleable in-app sound on incoming messages.
+- **PWA** – installable with an app-shell precache and navigation fallback via `vite-plugin-pwa` / Workbox, manifest metadata (id/scope/categories/shortcuts) and iOS meta tags.
+- **Resilient, accessible UI** – a top-level error boundary turns unexpected render errors into a recoverable reload screen; chat/contact rows are keyboard operable, icon buttons carry accessible names, the delete confirmation dialog and image lightbox expose `role="dialog"` / `aria-modal` with Escape-to-close, focus moves to and returns from the lightbox, and live regions announce page loading and incoming messages.
+- **Operations-ready API** – structured Pino JSON logs (`LOG_LEVEL`, silent under tests) with redacted credentials and an echoed `x-request-id`; `/health` liveness and `/ready` MongoDB ping (503 when disconnected); graceful `SIGTERM`/`SIGINT` shutdown; non-root Docker image with healthcheck; `docker compose up` boots MongoDB + seeded API locally.
+- **Security** – Arcjet shield, bot detection, and per-IP sliding-window rate limiting on auth routes (10 req/min) and general API routes (100 req/min); production origin validation on mutating requests; Zod validation on every message/group/auth route; participant checks on read/pin and every conversation endpoint; passwords of 8+ characters; JSON 404s and malformed-body handling; Cloudinary upload signatures scoped to folder, format list and a server-chosen random `public_id`; startup env validation with fail-fast errors; generic 5xx responses that never leak internals.
 
-## 📁 Project Structure
+## 🧠 Engineering Notes
 
-```
-threadx/
-├── backend/          # Express API, Socket.IO server
-│   └── src/
-│       ├── config/       # DB, socket, arcjet, env, cloudinary
-│       ├── controllers/  # auth, user, message
-│       ├── middlewares/  # auth, arcjet, origin, socket-auth
-│       ├── models/       # User, Conversation, Message, tokens
-│       ├── routes/       # auth, user, message
-│       ├── schemas/      # Zod validation schemas
-│       ├── template/     # Email HTML templates
-│       ├── utils/        # Helpers (token, email, etc.)
-│       └── server.ts
-└── frontend/         # React + Vite SPA
-    └── src/
-        ├── api/          # Axios API layer (auth, user, message)
-        ├── components/   # chat, navigation, shared, ui
-        ├── config/       # axios instance, route config
-        ├── hooks/        # Custom React hooks
-        ├── pages/        # landing, auth, home, error, loading
-        ├── routes/       # Route definitions & guards
-        ├── schemas/      # Zod form schemas
-        ├── store/        # Zustand stores (useAuthStore, useChatStore)
-        ├── types/        # TypeScript interfaces
-        └── utils/        # Utility functions
-```
+- **API readiness / cold-start UX (`frontend/src/store/useServerStatus.ts`)** — the API may be asleep on Render's free tier. A probe polls `GET /health` (7s per-attempt timeout, 2s interval, 120s overall cap) and exposes `unknown → waking → ready | unreachable`. `App` starts the probe and `checkAuth` on mount, but public routes render immediately — the session check waits on the probe instead of blocking the UI. Auth actions await the same probe, so a click while the server is waking simply joins the in-flight probe. `ServerStatusNote` stays hidden during the first 1.5s so warm loads never flash a "waking" message, then shows an elapsed timer or a Retry button. `axiosInstance` has a 30s timeout and distinguishes normalized network/timeout errors from HTTP errors (both raw `AxiosError`s and normalized rejections are handled).
+- **Auth & token rotation (`backend/src/controllers/auth.controller.ts`)** — access JWTs (15m default) are held in memory by the SPA (`frontend/src/config/token.ts`), never in localStorage or a JS-readable cookie; every boot rehydrates the session by calling `POST /auth/refresh` with the `httpOnly` refresh cookie (`Secure` + `SameSite=None` in production, `Strict` in development). Refresh tokens (7d default, separate secret) are stored as SHA-256 hashes with a TTL index (`expireAfterSeconds: 0`) and a `familyId` per login. Each refresh atomically claims the stored token (`findOneAndUpdate` setting `rotatedAt`) so concurrent refreshes have exactly one winner. Replaying a consumed token within a 15s grace window is treated as a concurrent-tab retry (401, session intact); replaying it later is treated as theft and revokes the whole family. Password resets and logout delete session records, and password-reset links are built only from the configured `CLIENT_URL`. Google sign-in uses the authorization-code flow with our custom button: the SPA sends the one-time `code`, the API exchanges it with `OAuth2Client.getToken` (using `GOOGLE_CLIENT_SECRET`, which never reaches the browser) and then verifies the returned ID token via `verifyIdToken({ audience })`, requiring `email_verified`. Mutating requests in production must carry an allowed `Origin`/`Referer` (`originValidator`).
+- **Input validation & error hygiene (`backend/src/schemas/`, `backend/src/utils/validation.utils.ts`)** — Zod schemas validate every auth, message and group payload (message length, reply targets must belong to the same conversation, group sizes/names, ObjectId formats). Invalid ObjectIds return 400 instead of 500, unknown routes return a JSON 404, malformed JSON returns 400, and controllers return generic error messages without leaking `error.message`. Contact search input is regex-escaped and length-capped, and demo accounts can never share a conversation or group with real accounts.
+- **Real-time layer (`backend/src/config/socket.config.ts`)** — Socket.IO authenticates every handshake with a dynamic `auth` callback that reads the SPA's in-memory access token on **every** connect/reconnect; on auth errors the client calls `POST /auth/refresh`, stores the new token and reconnects. Each socket joins a per-user room (`user:<id>`) and presence tracks a `Map<userId, Set<socketId>>`, so multiple tabs/devices all receive events and a user stays online until the last socket closes. `newMessage` is broadcast to every participant's sockets (including the sender's other tabs) with the optimistic `tempId` echoed so the originating tab reconciles without duplicates. Typing events verify conversation membership, are throttled per socket/conversation (start/stop transitions always pass, repeated same-state floods collapse), and broadcast as `typing:update`. Read/unread and lifecycle events keep every client in sync: `unreadUpdate` carries authoritative per-user counts on send/read/delete, `messagesRead` clears badges on the reader's other tabs and notifies the other participant, `messageDeleted` removes a deleted message everywhere, and `chatsChanged` makes affected users refetch their chat list (group create/update/member changes/leave/delete, pin, direct-chat hide).
+- **Server state & optimistic UI (`frontend/src/hooks/useChatQueries.ts`, `useRealtimeChat.ts`)** — TanStack Query owns chats, contacts (`useInfiniteQuery`) and messages (`useInfiniteQuery` with cursor pages flattened oldest→newest). Opening a conversation renders cached messages instantly while revalidating in the background, and hovering a conversation prefetches its history. `useSendMessage` cancels in-flight history, appends a `temp-<timestamp>` message to the newest page, rolls back with a toast on failure, and swaps in the server copy on success (the first message to a contact re-keys the cache to the new conversation id); `useDeleteMessage` and `useTogglePin` roll back from snapshots the same way. A single `useRealtimeChat` hook writes Socket.IO events straight into the Query cache: `newMessage` reconciles `tempId` echoes and appends live messages, `unreadUpdate`/`messagesRead` update badges, `messageDeleted` removes bubbles everywhere and `chatsChanged` refetches the list (clearing the open group if it vanished). Zustand is now only UI state (`activeChatId`, selected chat, reply target, sound).
+- **Conversation model (`backend/src/models/conversation.model.ts`)** — one `Conversation` document covers direct and group threads. Per-user `hidden`, `unreadCount`, and `lastReadAt` maps live on the conversation; `User.pinnedChats` stores per-user pins. Message history is cursor-paginated by `_id` (`$lt` cursor, `limit + 1` lookahead) and sorted by `_id` so ObjectId order doubles as chronological order.
+- **Unread reconciliation (`backend/src/utils/conversation.utils.ts`)** — decrementing unread counts on send is race-prone, so deleting a message recounts messages newer than each participant's `lastReadAt` and writes back the exact count.
+- **Media pipeline (`backend/src/utils/cloudinary.utils.ts`)** — the API only signs uploads, and each signature binds `folder`, `allowed_formats` (jpg/jpeg/png/webp/gif, enforced by Cloudinary — verified against the live API) and a fresh server-generated random `public_id`. A captured signature can therefore only write into its own dedicated asset slot under the right folder — it cannot overwrite existing assets, pick arbitrary paths or upload other file types — and Cloudinary expires upload signatures after one hour. The client enforces a 5 MB size check before uploading, and bytes go straight from the browser to Cloudinary. Messages, profile pictures and group avatars are validated server-side to be HTTPS Cloudinary URLs from this app's cloud under the expected folder (no tracking pixels or external image hosts). Deleting an asset parses the public ID robustly (tolerating transformation/version segments) and skips non-app URLs such as Google avatars.
+- **Configuration (`backend/src/config/env.config.ts`)** — environment variables are parsed with Zod at import time; missing/weak secrets (including production-only `CLIENT_URL` and `ARCJET_KEY`) fail startup with a readable list instead of surfacing as runtime 500s. MongoDB connection retries 3× with backoff before exiting non-zero.
+- **Observability & lifecycle (`backend/src/config/logger.config.ts`, `app.ts`, `server.ts`)** — Pino emits JSON logs (silent in tests, overridable with `LOG_LEVEL`) with redaction for `authorization`, `cookie` and `set-cookie`; `pino-http` assigns or echoes `x-request-id` on every response, ignores `/health` and `/ready` access noise, and logs 4xx as warnings and 5xx as errors. `/health` is a dependency-free liveness check; `/ready` returns 503 until Mongoose is connected and pings the database admin command. `SIGTERM`/`SIGINT` close Socket.IO and the HTTP server, disconnect MongoDB, then exit — with a 10-second force-exit guard so deploys never hang. Unhandled rejections and uncaught exceptions are logged as structured errors. The one-off `npm run seed` CLI keeps plain console output for readability.
+- **Containers (`backend/Dockerfile`, `docker-compose.yml`)** — the backend image builds in a `node:22-slim` builder (`npm ci` + `npm run build`), then runs in a fresh stage with production dependencies only, a non-root `node` user and a `HEALTHCHECK` that polls `/ready`. Compose runs a health-gated `mongo:7` volume plus the API image overridden to development mode with `SEED_DEMO=true`, so local chats/presence work out of the box.
+- **UI resilience & accessibility (`frontend/src/components/shared/ErrorBoundary.tsx`, `frontend/index.html`, `frontend/vite.config.ts`)** — the root is wrapped in an error boundary whose fallback offers a reload instead of a blank screen. Interactive chat/contact rows support Enter/Space, icon-only buttons have `aria-label`s, the message list announces updates via `role="log"`, the delete confirmation dialog and image lightbox use `role="dialog"`/`aria-modal` + Escape dismissal, and the lightbox moves focus to its controls on open and restores the previous focus on close. The PWA manifest gains `id`, `scope`, `lang`, `dir`, `categories` and shortcuts, paired with iOS standalone meta tags, while Workbox keeps precaching the app shell with a navigation fallback.
+- **Demo workspace (`backend/src/scripts/seed.ts`)** — `seedDemoData()` is idempotent: it upserts four `isDemo` accounts, wipes only conversations involving demo users, and rebuilds five conversations (three DMs, two groups, 26 messages) relative to `Date.now()` so date separators still read "Today"/"Yesterday" whenever it runs. `ensureDemoData()` runs on boot when `SEED_DEMO=true` and reseeds if the workspace is missing, damaged, or older than `DEMO_RESET_HOURS` (default 12h). Demo contacts are scoped to other demo accounts in `getContacts`, and `sendMessage` rejects mixed demo/real conversations. The seeded image is re-uploaded to Cloudinary on every reseed, so a visitor deleting it cannot permanently break the demo.
 
 ## 📡 API Routes
 
 | Method   | Path                                      | Auth | Description                          |
 | -------- | ----------------------------------------- | ---- | ------------------------------------ |
+| `GET`    | `/health`                                 | No   | Liveness probe (used by the cold-start warm-up) |
+| `GET`    | `/ready`                                  | No   | Readiness probe — pings MongoDB, 503 when disconnected |
 | `POST`   | `/api/auth/signup`                        | No   | Register with email & password        |
 | `POST`   | `/api/auth/login`                         | No   | Login with email & password           |
 | `POST`   | `/api/auth/google`                        | No   | Login / register via Google OAuth     |
 | `POST`   | `/api/auth/forgot-password`               | No   | Send password-reset email             |
 | `POST`   | `/api/auth/reset-password`                | No   | Reset password with token             |
-| `POST`   | `/api/auth/refresh`                       | No   | Exchange refresh cookie for new token |
+| `POST`   | `/api/auth/refresh`                       | No   | Rotate refresh cookie for a new access token |
 | `POST`   | `/api/auth/logout`                        | Yes  | Invalidate session                    |
 | `GET`    | `/api/auth/upload-profile-signature`      | Yes  | Cloudinary signed upload params       |
 | `PATCH`  | `/api/auth/update-profile`                | Yes  | Update profile picture URL            |
 | `GET`    | `/api/user/`                              | Yes  | Get current authenticated user        |
-| `GET`    | `/api/messages/contacts`                  | Yes  | Paginated contact list                |
+| `GET`    | `/api/messages/contacts`                  | Yes  | Paginated contact list (searchable)   |
 | `GET`    | `/api/messages/chats`                     | Yes  | All conversations for current user    |
-| `GET`    | `/api/messages/conversations/:id`         | Yes  | Messages by conversation ID           |
+| `GET`    | `/api/messages/conversations/:id`         | Yes  | Messages by conversation ID (cursor-paginated) |
 | `GET`    | `/api/messages/:id`                       | Yes  | Messages by user ID (direct chat)     |
 | `POST`   | `/api/messages/:id`                       | Yes  | Send a message                        |
 | `DELETE` | `/api/messages/:messageId`                | Yes  | Delete a message                      |
 | `POST`   | `/api/messages/:id/read`                  | Yes  | Mark conversation as read             |
 | `PATCH`  | `/api/messages/:id/pin`                   | Yes  | Toggle pin on a chat                  |
-| `DELETE` | `/api/messages/chats/:id`                 | Yes  | Delete entire direct chat             |
+| `DELETE` | `/api/messages/chats/:id`                 | Yes  | Delete entire direct chat (soft)      |
 | `POST`   | `/api/messages/groups`                    | Yes  | Create a group conversation           |
 | `PATCH`  | `/api/messages/groups/:id`                | Yes  | Update group name / avatar            |
 | `DELETE` | `/api/messages/groups/:id`                | Yes  | Delete group (admin only)             |
-| `POST`   | `/api/messages/groups/:id/members`        | Yes  | Add members to group                  |
-| `POST`   | `/api/messages/groups/:id/remove`         | Yes  | Remove a member from group            |
+| `POST`   | `/api/messages/groups/:id/members`        | Yes  | Add members to group (admin only)     |
+| `POST`   | `/api/messages/groups/:id/remove`         | Yes  | Remove a member from group (admin only) |
 | `POST`   | `/api/messages/groups/:id/leave`          | Yes  | Leave a group                         |
 | `GET`    | `/api/messages/upload-message-signature`  | Yes  | Cloudinary signed params for images   |
 | `GET`    | `/api/messages/upload-group-avatar-signature` | Yes | Cloudinary signed params for group avatar |
@@ -134,17 +198,68 @@ threadx/
 
 | Event           | Direction       | Description                                      |
 | --------------- | --------------- | ------------------------------------------------ |
-| `getOnlineUsers`| Server → Client | Array of currently online user IDs               |
-| `newMessage`    | Server → Client | Broadcast new message to conversation recipients |
-| `typing:start`  | Client → Server | User started typing in a conversation            |
+| `getOnlineUsers`| Server → Client | Unique IDs of online users (emitted when presence changes) |
+| `newMessage`    | Server → Client | Broadcast to every participant's sockets (sender tabs get `tempId` echo) |
+| `unreadUpdate`  | Server → Client | Authoritative unread count for a conversation (`{ conversationId, count }`) |
+| `messagesRead`  | Server → Client | A participant read a conversation (`{ conversationId, userId, lastReadAt }`) |
+| `messageDeleted`| Server → Client | A message was deleted (`{ messageId, conversationId }`) |
+| `chatsChanged`  | Server → Client | Chat list for this user changed — refetch chats (group/member/pin/delete changes) |
+| `typing:start`  | Client → Server | User started typing in a conversation (members only, throttled) |
 | `typing:stop`   | Client → Server | User stopped typing in a conversation            |
 | `typing:update` | Server → Client | Typing state for a conversation participant      |
-| `unreadUpdate`  | Server → Client | Updated unread count for a conversation          |
-| `messagesRead`  | Server → Client | Conversation marked as read by a participant     |
 
-## 💻 How to Run Locally
+## 📁 Project Structure
 
-You need **Node.js** and a **MongoDB** deployment (local or Atlas). A **Cloudinary** account is required for media uploads, and **Arcjet** for security/rate limiting.
+```
+threadx/
+├── docker-compose.yml   # Local dev: health-gated MongoDB + seeded API image
+├── .github/workflows/   # CI: lint · typecheck · tests · build · E2E · Docker
+├── backend/             # Express API, Socket.IO server
+│   ├── Dockerfile          # Multi-stage, non-root, /ready healthcheck
+│   ├── src/
+│   │   ├── __tests__/      # Vitest + Supertest + Socket.IO integration suites
+│   │   ├── config/         # DB, socket, arcjet, env, logger, cloudinary, resend, mail
+│   │   ├── controllers/    # auth, user, message
+│   │   ├── middlewares/    # auth, arcjet, origin, socket-auth
+│   │   ├── models/         # User, Conversation, Message, tokens, DemoMeta
+│   │   ├── routes/         # auth, user, message
+│   │   ├── schemas/        # Zod validation schemas
+│   │   ├── scripts/        # Demo seeder + E2E server bootstrap
+│   │   ├── template/       # Email HTML templates
+│   │   ├── test/           # Test env setup, DB helpers, factories
+│   │   ├── utils/          # Helpers (token, email, response, conversation)
+│   │   ├── app.ts          # Express app, logging, probes (testable, no listener)
+│   │   └── server.ts       # DB connect → demo seed → listen → graceful shutdown
+│   ├── vitest.config.ts
+│   └── eslint.config.js
+├── docs/screenshots/    # README captures generated by `npm run screenshots`
+└── frontend/            # React + Vite SPA
+    ├── e2e/                # Playwright specs (demo, realtime, screenshots)
+    ├── playwright.config.ts
+    ├── vitest.config.ts
+    └── src/
+        ├── api/            # Axios API layer (auth, user, message)
+        ├── components/     # auth, chat, navigation, routes, shared, ui
+        ├── config/         # axios, env, demo constants, route config
+        ├── hooks/          # useChatQueries, useRealtimeChat, useDemoLogin, useSound
+        ├── pages/          # landing, auth, home, error, loading
+        ├── routes/         # Route definitions & guards
+        ├── schemas/        # Zod form schemas
+        ├── store/          # Zustand stores (auth, slim chat UI, server status)
+        ├── test/           # jsdom setup for Vitest
+        ├── types/          # TypeScript interfaces
+        └── utils/          # Helper functions
+```
+
+## 💻 Running Locally
+
+### Prerequisites
+
+- **Node.js 20+** and npm
+- **MongoDB** (local or Atlas)
+- **Arcjet** key (free tier) — optional in local development (the guard fails open without a key); required in production
+- **Cloudinary** account — needed for image uploads and the demo seed image (text-only chats still work without it)
+- Optional: **Google OAuth** client ID + client secret (the Google button is hidden without the frontend client ID; the API needs both ID and secret to exchange authorization codes), **Resend** key / Gmail SMTP credentials (password-reset emails)
 
 ### 1. Clone the repository
 
@@ -158,51 +273,21 @@ cd threadx
 ```bash
 cd backend
 npm install
-```
-
-Create `backend/.env`:
-
-```env
-# Server
-PORT=5001
-NODE_ENV=development
-
-# CORS – set to your frontend origin
-CLIENT_URL=http://localhost:5173
-
-# Database
-MONGODB_URI=mongodb://localhost:27017/threadx
-# or your MongoDB Atlas connection string
-
-# JWT – use long random strings in production
-JWT_ACCESS_SECRET=your_access_secret
-JWT_REFRESH_SECRET=your_refresh_secret
-# Optional overrides (defaults: 15m access, 7d refresh)
-# JWT_ACCESS_TOKEN_EXPIRES_IN=15m
-# JWT_REFRESH_TOKEN_EXPIRES_IN=7d
-
-# Google OAuth
-GOOGLE_CLIENT_ID=your_google_client_id
-
-# Cloudinary
-CLOUDINARY_CLOUD_NAME=your_cloud_name
-CLOUDINARY_API_KEY=your_api_key
-CLOUDINARY_API_SECRET=your_api_secret
-
-# Arcjet (https://arcjet.com)
-ARCJET_KEY=your_arcjet_key
-
-# Email (Resend or Nodemailer SMTP)
-RESEND_API_KEY=your_resend_api_key
-```
-
-Start the API:
-
-```bash
+cp .env.example .env   # then fill in the values
 npm run dev
 ```
 
-The server listens on **http://localhost:5001** by default (`GET /health` returns a status JSON).
+The API listens on **http://localhost:5001** by default. `GET /health` is a dependency-free liveness check (`{ status: "ok" }`); `GET /ready` also pings MongoDB and returns 503 while the database is disconnected. Logs are structured JSON (set `LOG_LEVEL=debug` for more detail); responses carry an `x-request-id` you can match in the logs. Stopping the process with `Ctrl+C` or `SIGTERM` shuts down Socket.IO, the HTTP server and MongoDB gracefully. In development, transactional email goes through Nodemailer/SMTP; in production it uses Resend.
+
+#### Docker Compose (MongoDB + API)
+
+Prefer containers? From the repository root:
+
+```bash
+docker compose up --build
+```
+
+This starts a health-gated `mongo:7` container (published on `:27017` — stop any local MongoDB already using that port, or drop the `ports` mapping if you only need the API container to reach it) plus the production-build API image (overridden to development mode for local use) on **http://localhost:5001**, with `SEED_DEMO=true` so the demo workspace is seeded automatically. Optional Cloudinary/Google variables can be exported in your shell (they pass through from the Compose file); override `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` the same way. Run the frontend on your host with `npm run dev` and point `VITE_THREADX_API_URL` at `http://localhost:5001`. Stop with `docker compose down` (add `-v` to reset demo data).
 
 Production build:
 
@@ -218,21 +303,18 @@ Open a second terminal:
 ```bash
 cd frontend
 npm install
-```
-
-Create `frontend/.env`:
-
-```env
-VITE_THREADX_API_URL=http://localhost:5001/api
-```
-
-Start the dev server:
-
-```bash
+cp .env.example .env   # then fill in the values
 npm run dev
 ```
 
-Open **http://localhost:5173**. Make sure the backend is running first.
+```env
+# Origin only — no trailing slash and no /api suffix (the app appends /api itself)
+VITE_THREADX_API_URL=http://localhost:5001
+# Optional — hides the Google button when omitted
+VITE_GOOGLE_CLIENT_ID=
+```
+
+Open **http://localhost:5173**. The root `/` shows the landing page when signed out and the workspace when signed in.
 
 Production build:
 
@@ -241,15 +323,71 @@ npm run build
 npm run preview
 ```
 
+### 🧪 Demo workspace
+
+Seed (or reset) the public demo workspace at any time:
+
+```bash
+cd backend
+npm run seed
+```
+
+This upserts the four demo accounts and rebuilds their conversations, pinned chat, unread badges, reply chain, and image message. Run it against whatever `MONGODB_URI` is in `backend/.env`.
+
+| Account | Email | Password |
+| --- | --- | --- |
+| Demo | `demo@threadx.app` | `ThreadxDemo!2026` |
+| Ada | `ada@threadx.app` | `ThreadxDemo!2026` |
+| Tobi | `tobi@threadx.app` | `ThreadxDemo!2026` |
+| Maya | `maya@threadx.app` | `ThreadxDemo!2026` |
+
+**Automatic refresh on boot:** set `SEED_DEMO=true` (and optionally `DEMO_RESET_HOURS`, default `12`). On startup the API checks a `DemoMeta` marker and reseeds only when the demo workspace is missing, damaged, or stale. Nothing outside demo accounts is ever touched.
+
 ### Monorepo Layout
 
 | Path        | Role                                                        |
 | ----------- | ----------------------------------------------------------- |
-| `frontend/` | React 19 + Vite 7 SPA (PWA)                                 |
-| `backend/`  | Express 5 API, Socket.IO, MongoDB, Auth, Arcjet security    |
+| `frontend/` | React 19 + Vite 7 SPA (PWA) — deploys to Vercel             |
+| `backend/`  | Express 5 API, Socket.IO, MongoDB — Docker-ready for Render |
 
 There is no root-level `package.json`; install and run each package separately.
 
+## 🧪 Testing
+
+Three layers, all wired into [CI](.github/workflows/ci.yml):
+
+| Layer | Stack | Command | What it covers |
+| --- | --- | --- | --- |
+| **Backend** (58 tests) | Vitest · Supertest · real MongoDB · `socket.io-client` | `cd backend && npm test` | Auth (signup/login/rotation/replay-after-grace family revocation/concurrent refresh/logout/expiry/password reset/session revocation/Google auth-code exchange + ID-token checks), direct messaging (conversations, unread, read state, pins, cursor pagination, delete reconciliation, soft-delete resurrection), participant checks on read/pin, input validation (length, reply targets, image URLs, ObjectId formats, regex escaping), contacts + demo isolation, group admin lifecycle + demo guardrails, Cloudinary signature/URL helpers, app 404/malformed JSON handling, `/health` + `x-request-id` echo and `/ready` disconnected state, env parsing, Socket.IO auth/presence/multi-tab fan-out/sender echo/typing membership + throttling/unread/read receipts/message deletion/chatsChanged broadcasts |
+| **Frontend** (23 tests) | Vitest · Testing Library · jsdom | `cd frontend && npm test` | Axios in-memory bearer token + refresh single-flight + `auth:logout` on definitive rejection + no logout on network errors, error helpers, readiness probe state machine (fake timers), TanStack Query optimistic send/rollback + tempId reconciliation and pin rollback, chat UI store, `ServerStatusNote`, `DemoBanner`, `ErrorBoundary` fallback |
+| **E2E** (4 tests) | Playwright (Chromium) | `cd frontend && npm run test:e2e` | One-click demo → seeded workspace, optimistic send, **two-browser real-time delivery** between demo and Ada, Exit demo flow |
+
+**Backend tests** need a MongoDB instance at `127.0.0.1:27017` (override with `TEST_MONGODB_URI`). They use a disposable `threadx_test` database that is dropped afterwards. The test environment points `NODE_ENV=test`, so Arcjet short-circuits and email sending is a no-op — no third-party credentials are needed:
+
+```bash
+docker run -d --name threadx-mongo -p 27017:27017 mongo:7
+cd backend && npm test
+```
+
+**E2E tests** are self-contained: Playwright's `webServer` config boots the API (`npm run start:e2e`, which force-reseeds the demo workspace in a separate `threadx-e2e` database) and the Vite dev server on `:4321` (override with `E2E_WEB_PORT`), then runs the specs. Just make sure MongoDB is running and install Chromium once:
+
+```bash
+cd frontend
+npx playwright install chromium   # once
+npm run test:e2e
+```
+
+**Screenshots:** `cd frontend && npm run screenshots` boots the same seeded stack and writes `docs/screenshots/{landing,login,dashboard,group-chat}.png` for the README.
+
+**CI (`.github/workflows/ci.yml`):** on pushes to `main`/`revamp/**` and on every pull request, GitHub Actions runs four jobs — backend (lint → typecheck → 58 tests with a MongoDB service container → build), frontend (lint → typecheck → 23 tests → production build), E2E (Playwright with a MongoDB service container, uploading the report on failure), and a backend Docker image build.
+
+## 🗺 Roadmap
+
+The `revamp/portfolio` branch now covers the full portfolio revamp. Planned follow-ups:
+
+- **Account hardening** — email verification before password login (closes the remaining Google-linking pre-hijack window) and breach-checked password hints.
+- **Performance** — message-list virtualization for very long conversations, runtime PWA caching for remote assets, and broader keyboard/screen-reader testing (e.g. automated axe checks).
+
 ## Credits ✍
 
-Implementation by [Pappyjay23](https://github.com/Pappyjay23)
+Implementation by [Pappyjay23](https://github.com/Pappyjay23). Licensed under the [MIT License](LICENSE).

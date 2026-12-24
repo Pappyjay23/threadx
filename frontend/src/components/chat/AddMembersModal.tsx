@@ -1,7 +1,11 @@
 import { useAuthStore } from "@/store/useAuthStore";
-import useChatStore from "@/store/useChatStore";
+import {
+	useAddMembers,
+	useContactsQuery,
+	useDebouncedValue,
+} from "@/hooks/useChatQueries";
 import type { ErrorResponse } from "@/types/auth";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FiSearch, FiX } from "react-icons/fi";
 import { IoCheckmarkOutline } from "react-icons/io5";
 import { RxPeople } from "react-icons/rx";
@@ -17,31 +21,29 @@ interface AddMembersModalProps {
 	existingMemberIds: string[];
 }
 
-const DEBOUNCE_MS = 350;
-
 const AddMembersModal = ({
 	isOpen,
 	onClose,
 	groupId,
 	existingMemberIds,
 }: AddMembersModalProps) => {
-	const {
-		contacts,
-		contactsHasMore,
-		isContactsLoading,
-		isLoadingMoreContacts,
-		getContacts,
-		loadMoreContacts,
-		addMembers,
-	} = useChatStore();
 	const { onlineUsers } = useAuthStore();
 
 	const [selectedIds, setSelectedIds] = useState<string[]>([]);
 	const [searchQuery, setSearchQuery] = useState("");
+	const debouncedSearch = useDebouncedValue(searchQuery);
 	const [isAdding, setIsAdding] = useState(false);
 
-	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const sentinelRef = useRef<HTMLDivElement>(null);
+
+	const {
+		contacts,
+		isLoading: isContactsLoading,
+		hasNextPage: contactsHasMore,
+		isFetchingNextPage: isLoadingMoreContacts,
+		fetchNextPage,
+	} = useContactsQuery(debouncedSearch, isOpen);
+	const addMembers = useAddMembers();
 
 	const availableContacts = contacts.filter(
 		(c) => !existingMemberIds.includes(c.id),
@@ -49,46 +51,28 @@ const AddMembersModal = ({
 
 	useEffect(() => {
 		if (isOpen) {
-			getContacts(1, "");
 			setSelectedIds([]);
 			setSearchQuery("");
 		}
-	}, [isOpen, getContacts]);
-
-	const handleSearch = useCallback(
-		(value: string) => {
-			setSearchQuery(value);
-			if (debounceRef.current) clearTimeout(debounceRef.current);
-			debounceRef.current = setTimeout(() => {
-				getContacts(1, value);
-			}, DEBOUNCE_MS);
-		},
-		[getContacts],
-	);
+	}, [isOpen]);
 
 	useEffect(() => {
 		if (!sentinelRef.current || !isOpen) return;
 		const observer = new IntersectionObserver(
 			(entries) => {
 				if (
-					entries[0].isIntersecting &&
+					entries[0]?.isIntersecting &&
 					contactsHasMore &&
 					!isLoadingMoreContacts
 				) {
-					loadMoreContacts(searchQuery);
+					void fetchNextPage();
 				}
 			},
 			{ threshold: 0.1 },
 		);
 		observer.observe(sentinelRef.current);
 		return () => observer.disconnect();
-	}, [
-		contactsHasMore,
-		isLoadingMoreContacts,
-		searchQuery,
-		isOpen,
-		loadMoreContacts,
-	]);
+	}, [contactsHasMore, isLoadingMoreContacts, isOpen, fetchNextPage]);
 
 	const toggleContact = (id: string) => {
 		setSelectedIds((prev) =>
@@ -100,7 +84,7 @@ const AddMembersModal = ({
 		if (selectedIds.length === 0) return;
 		setIsAdding(true);
 		try {
-			await addMembers(groupId, selectedIds);
+			await addMembers.mutateAsync({ groupId, participants: selectedIds });
 			toast.success("Members added");
 			onClose();
 		} catch (error) {
@@ -138,7 +122,7 @@ const AddMembersModal = ({
 						<FiSearch className='absolute left-3 text-white/30' />
 						<input
 							value={searchQuery}
-							onChange={(e) => handleSearch(e.target.value)}
+							onChange={(e) => setSearchQuery(e.target.value)}
 							placeholder='Search contacts...'
 							className='w-full bg-white/5 border border-primary/20 rounded-xl py-2 pl-10 pr-4 text-xs text-white focus:outline-none focus:border-primary/50 transition-colors'
 						/>

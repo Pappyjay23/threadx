@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import type { CookieOptions, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import z from "zod";
 import { OAuth2Client } from "google-auth-library";
 import { ENV } from "../config/env.config.js";
+import { logger } from "../config/logger.config.js";
 import type { AuthRequest } from "../middlewares/auth.middleware.js";
 import RefreshToken from "../models/refreshToken.model.js";
 import User from "../models/user.model.js";
@@ -33,9 +35,26 @@ import {
 	sendPasswordResetEmail,
 	sendWelcomeEmail,
 } from "../utils/email.utils.js";
-import cloudinary from "../config/cloudinary.config.js";
+import {
+	CLOUDINARY_FOLDERS,
+	createUploadSignature,
+	destroyCloudinaryAsset,
+	isCloudinaryUrlForFolder,
+} from "../utils/cloudinary.utils.js";
 
-const googleClient = new OAuth2Client(ENV.GOOGLE_CLIENT_ID);
+// The popup authorization-code flow (Google Identity Services) delivers the
+// code with the "postmessage" redirect convention.
+const googleClient = new OAuth2Client(
+	ENV.GOOGLE_CLIENT_ID,
+	ENV.GOOGLE_CLIENT_SECRET,
+	"postmessage",
+);
+
+/**
+ * A rotated refresh token replayed within this window is treated as a benign
+ * concurrent refresh (e.g. two tabs). After it, replay revokes the session.
+ */
+const REFRESH_REUSE_GRACE_MS = 15_000;
 
 const getBaseCookieOptions = (): CookieOptions => {
 	const isProduction = ENV.NODE_ENV === "production";
@@ -63,12 +82,14 @@ const createRefreshTokenSession = async (
 	email: string,
 ) => {
 	const accessToken = generateAccessToken(userId, email);
-	const refreshToken = generateRefreshToken(userId);
+	const familyId = crypto.randomUUID();
+	const refreshToken = generateRefreshToken(userId, familyId);
 	const expiresAt = getRefreshTokenExpiry();
 
 	await RefreshToken.create({
 		userId,
 		tokenHash: hashToken(refreshToken),
+		familyId,
 		expiresAt,
 	});
 
@@ -108,9 +129,9 @@ export const signup = async (req: AuthRequest, res: Response) => {
 		try {
 			await sendWelcomeEmail(user.email, user.firstName, ENV.CLIENT_URL || "");
 		} catch (error) {
-			console.error("Error sending welcome email:", error);
+			logger.error({ err: error }, "Error sending welcome email");
 		}
-	} catch (error: any) {
+	} catch (error: unknown) {
 		if (error instanceof z.ZodError) {
 			const errors = error.issues.map((issue) => ({
 				message: issue.message,
@@ -118,7 +139,18 @@ export const signup = async (req: AuthRequest, res: Response) => {
 			return sendErrorResponse(res, 400, "Validation failed", errors);
 		}
 
-		sendErrorResponse(res, 500, error.message || "Error creating user");
+		// Concurrent signups with the same email hit the unique index.
+		if (
+			typeof error === "object" &&
+			error !== null &&
+			"code" in error &&
+			(error as { code?: number }).code === 11000
+		) {
+			return sendErrorResponse(res, 409, "Email already in use");
+		}
+
+		logger.error({ err: error }, "Error in signup");
+		sendErrorResponse(res, 500, "Error creating account");
 	}
 };
 
@@ -150,7 +182,7 @@ export const login = async (req: AuthRequest, res: Response) => {
 			user: user.toJSON(),
 			accessToken,
 		});
-	} catch (error: any) {
+	} catch (error: unknown) {
 		if (error instanceof z.ZodError) {
 			const errors = error.issues.map((issue) => ({
 				message: issue.message,
@@ -158,53 +190,56 @@ export const login = async (req: AuthRequest, res: Response) => {
 			return sendErrorResponse(res, 400, "Validation failed", errors);
 		}
 
-		sendErrorResponse(res, 500, error.message || "Error logging in");
+		logger.error({ err: error }, "Error in login");
+		sendErrorResponse(res, 500, "Error logging in");
 	}
 };
-export const googleAuth = async (req: AuthRequest, res: Response) => {
+export const googleAuth = async (req: Request, res: Response) => {
 	try {
-		console.log("Google auth request received"); // Debug log
-
 		const validatedData = googleAuthSchema.parse(req.body);
-		console.log("Token validated"); // Debug log
 
-		const googleResponse = await fetch(
-			`https://www.googleapis.com/oauth2/v2/userinfo?access_token=${validatedData.accessToken}`,
-		);
-
-		if (!googleResponse.ok) {
-			throw new Error("Failed to verify Google token");
+		if (!ENV.GOOGLE_CLIENT_ID || !ENV.GOOGLE_CLIENT_SECRET) {
+			return sendErrorResponse(res, 503, "Google sign-in is not configured");
 		}
 
-		const profile = await googleResponse.json();
-		console.log("Google profile:", profile); // Debug log
-		console.log("Google profile verified:", profile.email); // Debug log
+		// Exchange the single-use authorization code server-side (the client
+		// secret never reaches the browser), then verify the returned ID token
+		// against our client ID.
+		let payload;
+		try {
+			const { tokens } = await googleClient.getToken(validatedData.code);
+			if (!tokens.id_token) {
+				return sendErrorResponse(res, 401, "Google authentication failed");
+			}
+			const ticket = await googleClient.verifyIdToken({
+				idToken: tokens.id_token,
+				audience: ENV.GOOGLE_CLIENT_ID,
+			});
+			payload = ticket.getPayload();
+		} catch {
+			return sendErrorResponse(res, 401, "Google authentication failed");
+		}
 
-		let user = await User.findOne({ email: profile.email });
+		if (!payload?.email || payload.email_verified !== true) {
+			return sendErrorResponse(
+				res,
+				401,
+				"Google account email is not verified",
+			);
+		}
+
+		const email = payload.email.toLowerCase();
+		let user = await User.findOne({ email });
 
 		if (!user) {
-			console.log("Creating new user for:", profile.email); // Debug log
-			const newUserData: {
-				firstName: string;
-				email: string;
-				picture?: string;
-				authProvider: "google";
-				lastName?: string;
-			} = {
-				firstName: profile.given_name || profile.name?.split(" ")[0] || "User",
-				email: profile.email,
+			user = await User.create({
+				firstName:
+					payload.given_name || payload.name?.split(" ")[0] || "User",
+				email,
 				authProvider: "google",
-			};
-
-			if (profile.picture) {
-				newUserData.picture = profile.picture;
-			}
-
-			if (profile.family_name) {
-				newUserData.lastName = profile.family_name;
-			}
-
-			user = await User.create(newUserData);
+				...(payload.family_name ? { lastName: payload.family_name } : {}),
+				...(payload.picture ? { picture: payload.picture } : {}),
+			});
 
 			try {
 				await sendWelcomeEmail(
@@ -213,16 +248,8 @@ export const googleAuth = async (req: AuthRequest, res: Response) => {
 					ENV.CLIENT_URL || "",
 				);
 			} catch (error) {
-				console.error("Error sending welcome email:", error);
+				logger.error({ err: error }, "Error sending welcome email");
 			}
-		}
-
-		console.log("Using existing user:", profile.email); // Debug log
-		user = await User.findById(user._id);
-
-		if (!user) {
-			console.error("User not found after creation/update"); // Debug log
-			return sendErrorResponse(res, 500, "Error authenticating with Google");
 		}
 
 		const accessToken = await createRefreshTokenSession(
@@ -231,15 +258,11 @@ export const googleAuth = async (req: AuthRequest, res: Response) => {
 			user.email,
 		);
 
-		console.log("Google auth successful for:", profile.email); // Debug log
-
 		sendSuccessResponse(res, 200, "Google login successful", {
 			user: user.toJSON(),
 			accessToken,
 		});
-	} catch (error: any) {
-		console.error("Google auth error:", error.message); // Debug log
-
+	} catch (error: unknown) {
 		if (error instanceof z.ZodError) {
 			const errors = error.issues.map((issue) => ({
 				message: issue.message,
@@ -247,19 +270,14 @@ export const googleAuth = async (req: AuthRequest, res: Response) => {
 			return sendErrorResponse(res, 400, "Validation failed", errors);
 		}
 
-		if (error instanceof Error && error.message.includes("Google")) {
-			return sendErrorResponse(res, 401, error.message);
-		}
-
-		sendErrorResponse(
-			res,
-			500,
-			error.message || "Error authenticating with Google",
-		);
+		logger.error({ err: error }, "Error in googleAuth");
+		sendErrorResponse(res, 500, "Error authenticating with Google");
 	}
 };
 
-export const logout = async (req: AuthRequest, res: Response) => {
+// Works from the refresh cookie alone — an expired access token must not
+// prevent a user from logging out.
+export const logout = async (req: Request, res: Response) => {
 	try {
 		const refreshToken = req.cookies.refreshToken;
 
@@ -270,12 +288,12 @@ export const logout = async (req: AuthRequest, res: Response) => {
 		res.clearCookie("refreshToken", clearOptions(getRefreshCookieOptions()));
 
 		sendSuccessResponse(res, 200, "Logged out successfully");
-	} catch (error) {
+	} catch {
 		sendErrorResponse(res, 500, "Error logging out");
 	}
 };
 
-export const refresh = async (req: AuthRequest, res: Response) => {
+export const refresh = async (req: Request, res: Response) => {
 	const clearRefreshCookie = () => {
 		res.clearCookie("refreshToken", clearOptions(getRefreshCookieOptions()));
 	};
@@ -287,54 +305,13 @@ export const refresh = async (req: AuthRequest, res: Response) => {
 			return sendErrorResponse(res, 401, "Refresh token not provided");
 		}
 
-		const storedToken = await RefreshToken.findOne({
-			tokenHash: hashToken(refreshToken),
-		});
-
-		if (!storedToken) {
-			clearRefreshCookie();
-			return sendErrorResponse(res, 401, "Unauthorized");
-		}
-
-		if (storedToken.expiresAt.getTime() <= Date.now()) {
-			await RefreshToken.deleteOne({ tokenHash: hashToken(refreshToken) });
-			clearRefreshCookie();
-			return sendErrorResponse(res, 401, "Refresh token expired");
-		}
-
-		const decoded = jwt.verify(
-			refreshToken,
-			ENV.JWT_REFRESH_SECRET as string,
-		) as { id: string };
-
-		const user = await User.findById(decoded.id);
-
-		if (!user) {
-			return sendErrorResponse(res, 401, "User not found");
-		}
-
-		await RefreshToken.deleteOne({ tokenHash: hashToken(refreshToken) });
-
-		const newAccessToken = generateAccessToken(user._id.toString(), user.email);
-		const newRefreshToken = generateRefreshToken(user._id.toString());
-		const expiresAt = getRefreshTokenExpiry();
-
-		await RefreshToken.create({
-			userId: user._id,
-			tokenHash: hashToken(newRefreshToken),
-			expiresAt,
-		});
-
-		res.cookie("refreshToken", newRefreshToken, getRefreshCookieOptions());
-
-		sendSuccessResponse(res, 200, "Token refreshed successfully", {
-			accessToken: newAccessToken,
-		});
-	} catch (error) {
-		if (
-			error instanceof jwt.TokenExpiredError ||
-			error instanceof jwt.JsonWebTokenError
-		) {
+		let decoded: { id: string; family?: string };
+		try {
+			decoded = jwt.verify(
+				refreshToken,
+				ENV.JWT_REFRESH_SECRET as string,
+			) as { id: string; family?: string };
+		} catch (error) {
 			clearRefreshCookie();
 			const message =
 				error instanceof jwt.TokenExpiredError
@@ -343,45 +320,123 @@ export const refresh = async (req: AuthRequest, res: Response) => {
 			return sendErrorResponse(res, 401, message);
 		}
 
+		const user = await User.findById(decoded.id);
+		if (!user) {
+			clearRefreshCookie();
+			return sendErrorResponse(res, 401, "User not found");
+		}
+
+		const tokenHash = hashToken(refreshToken);
+		const now = new Date();
+		const familyId = decoded.family ?? crypto.randomUUID();
+
+		// Atomically claim an unused, unexpired token. Concurrent refreshes race
+		// here; exactly one caller wins.
+		const claimed = await RefreshToken.findOneAndUpdate(
+			{
+				tokenHash,
+				userId: user._id,
+				expiresAt: { $gt: now },
+				rotatedAt: { $exists: false },
+			},
+			{ $set: { rotatedAt: now } },
+			{ returnDocument: "before" },
+		);
+
+		if (!claimed) {
+			const existing = await RefreshToken.findOne({
+				tokenHash,
+				userId: user._id,
+			});
+
+			if (existing?.rotatedAt) {
+				const rotatedMsAgo = now.getTime() - existing.rotatedAt.getTime();
+
+				if (rotatedMsAgo > REFRESH_REUSE_GRACE_MS) {
+					// A consumed token was replayed after the grace window: treat the
+					// whole session family as compromised and revoke it.
+					await RefreshToken.deleteMany({
+						userId: user._id,
+						familyId: existing.familyId,
+					});
+					clearRefreshCookie();
+					return sendErrorResponse(res, 401, "Refresh token reuse detected");
+				}
+			} else if (existing && existing.expiresAt.getTime() <= now.getTime()) {
+				await RefreshToken.deleteOne({ _id: existing._id });
+				clearRefreshCookie();
+				return sendErrorResponse(res, 401, "Refresh token expired");
+			}
+
+			clearRefreshCookie();
+			return sendErrorResponse(res, 401, "Unauthorized");
+		}
+
+		const newAccessToken = generateAccessToken(user._id.toString(), user.email);
+		const newRefreshToken = generateRefreshToken(
+			user._id.toString(),
+			familyId,
+		);
+
+		await RefreshToken.create({
+			userId: user._id,
+			tokenHash: hashToken(newRefreshToken),
+			familyId,
+			expiresAt: getRefreshTokenExpiry(),
+		});
+
+		res.cookie("refreshToken", newRefreshToken, getRefreshCookieOptions());
+
+		sendSuccessResponse(res, 200, "Token refreshed successfully", {
+			accessToken: newAccessToken,
+		});
+	} catch (error) {
+		logger.error({ err: error }, "Error in refresh");
+		clearRefreshCookie();
 		sendErrorResponse(res, 500, "Error refreshing token");
 	}
 };
 
+const FORGOT_PASSWORD_MESSAGE =
+	"If an account exists for that email, a password reset link has been sent.";
+
 export const forgotPassword = async (req: Request, res: Response) => {
 	try {
 		const validatedData = forgotPasswordSchema.parse(req.body);
-		const { email, origin } = validatedData;
+		const { email } = validatedData;
 
+		// Always answer with the same 200 + message whether or not the account
+		// exists, so the endpoint cannot be used to enumerate users.
 		const user = await User.findOne({ email });
-		if (!user) {
-			return sendErrorResponse(res, 401, "User not found");
-		}
 
-		const resetToken = generatePasswordResetToken();
-		const tokenHash = hashToken(resetToken);
-		const expiresAt = getPasswordResetTokenExpiry();
-		const clientUrl = getPasswordResetBaseUrl(origin);
-		let createdTokenHash: string | null = null;
+		if (user) {
+			const resetToken = generatePasswordResetToken();
+			const tokenHash = hashToken(resetToken);
+			const expiresAt = getPasswordResetTokenExpiry();
+			let createdTokenHash: string | null = null;
 
-		try {
-			await PasswordResetToken.deleteMany({ userId: user._id });
-			await PasswordResetToken.create({
-				userId: user._id,
-				tokenHash,
-				expiresAt,
-			});
-			createdTokenHash = tokenHash;
+			try {
+				const clientUrl = getPasswordResetBaseUrl();
+				await PasswordResetToken.deleteMany({ userId: user._id });
+				await PasswordResetToken.create({
+					userId: user._id,
+					tokenHash,
+					expiresAt,
+				});
+				createdTokenHash = tokenHash;
 
-			const resetLink = `${clientUrl}/reset-password?token=${encodeURIComponent(resetToken)}`;
-			await sendPasswordResetEmail(user.email, user.firstName, resetLink);
-			sendSuccessResponse(res, 200, "Password reset email sent");
-		} catch (error) {
-			if (createdTokenHash) {
-				await PasswordResetToken.deleteOne({ tokenHash: createdTokenHash });
+				const resetLink = `${clientUrl}/reset-password?token=${encodeURIComponent(resetToken)}`;
+				await sendPasswordResetEmail(user.email, user.firstName, resetLink);
+			} catch (error) {
+				if (createdTokenHash) {
+					await PasswordResetToken.deleteOne({ tokenHash: createdTokenHash });
+				}
+				logger.error({ err: error }, "Error processing password reset email");
 			}
-			throw error;
 		}
-	} catch (error: any) {
+
+		return sendSuccessResponse(res, 200, FORGOT_PASSWORD_MESSAGE);
+	} catch (error: unknown) {
 		if (error instanceof z.ZodError) {
 			const errors = error.issues.map((issue) => ({
 				message: issue.message,
@@ -389,10 +444,11 @@ export const forgotPassword = async (req: Request, res: Response) => {
 			return sendErrorResponse(res, 400, "Validation failed", errors);
 		}
 
-		sendErrorResponse(
+		logger.error({ err: error }, "Error in forgotPassword");
+		return sendErrorResponse(
 			res,
 			500,
-			error.message || "Error processing password reset",
+			"Something went wrong. Please try again later.",
 		);
 	}
 };
@@ -423,16 +479,19 @@ export const resetPassword = async (req: Request, res: Response) => {
 
 		user.password = newPassword;
 		await user.save();
-		await PasswordResetToken.deleteOne({ _id: passwordResetToken._id });
+		await PasswordResetToken.deleteMany({ userId: user._id });
+		// Revoke every active session so a stolen refresh token cannot survive a reset.
+		await RefreshToken.deleteMany({ userId: user._id });
+		res.clearCookie("refreshToken", clearOptions(getRefreshCookieOptions()));
 
 		try {
 			await sendPasswordResetConfirmationEmail(user.email, user.firstName);
 		} catch (error) {
-			console.error("Error sending password reset confirmation email:", error);
+			logger.error({ err: error }, "Error sending password reset confirmation email");
 		}
 
 		sendSuccessResponse(res, 200, "Password reset successful");
-	} catch (error: any) {
+	} catch (error: unknown) {
 		if (error instanceof z.ZodError) {
 			const errors = error.issues.map((issue) => ({
 				message: issue.message,
@@ -440,34 +499,29 @@ export const resetPassword = async (req: Request, res: Response) => {
 			return sendErrorResponse(res, 400, "Validation failed", errors);
 		}
 
-		sendErrorResponse(res, 500, error.message || "Error resetting password");
+		logger.error({ err: error }, "Error in resetPassword");
+		sendErrorResponse(res, 500, "Error resetting password");
 	}
 };
 
-export const uploadProfileSignature = (req: Request, res: Response) => {
-	const timestamp = Math.round(Date.now() / 1000);
-	const folder = "threadx/profile-pictures";
-
-	const signature = cloudinary.utils.api_sign_request(
-		{ timestamp, folder },
-		ENV.CLOUDINARY_API_SECRET!,
-	);
-
-	res.json({
-		timestamp,
-		signature,
-		cloudName: ENV.CLOUDINARY_CLOUD_NAME,
-		apiKey: ENV.CLOUDINARY_API_KEY,
-		folder,
-	});
+export const uploadProfileSignature = (_req: Request, res: Response) => {
+	res.json(createUploadSignature(CLOUDINARY_FOLDERS.profilePictures));
 };
 
 export const updateProfile = async (req: AuthRequest, res: Response) => {
 	try {
-		const { profilePic } = req.body;
+		const { profilePic } = (req.body ?? {}) as { profilePic?: unknown };
 
-		if (!profilePic) {
+		if (!profilePic || typeof profilePic !== "string") {
 			return res.status(400).json({ message: "Profile picture is required" });
+		}
+
+		if (
+			!isCloudinaryUrlForFolder(profilePic, CLOUDINARY_FOLDERS.profilePictures)
+		) {
+			return res
+				.status(400)
+				.json({ message: "Profile picture must be a valid ThreadX upload" });
 		}
 
 		const userId = req.user?.id;
@@ -476,11 +530,10 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
 			return res.status(404).json({ message: "User not found" });
 		}
 
-		// Delete previous image from Cloudinary if it exists
+		// Delete the previous Cloudinary asset if it was one of ours (best effort;
+		// Google profile pictures are left untouched).
 		if (user.picture) {
-			const urlParts = user.picture.split("/");
-			const publicId = urlParts.slice(-3).join("/").split(".")[0];
-			await cloudinary.uploader.destroy(publicId!);
+			await destroyCloudinaryAsset(user.picture);
 		}
 
 		const updatedUser = await User.findByIdAndUpdate(
@@ -494,7 +547,7 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
 			user: updatedUser,
 		});
 	} catch (error) {
-		console.log("Error in updateProfile:", error);
+		logger.error({ err: error }, "Error in updateProfile");
 		res.status(500).json({ message: "Internal server error" });
 	}
 };

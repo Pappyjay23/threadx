@@ -5,7 +5,11 @@ import { IoExitOutline } from "react-icons/io5";
 import PresenceAvatar from "./PresenceAvatar";
 import { MdCardMembership } from "react-icons/md";
 import type { Chat } from "@/types/chat";
-import useChatStore from "@/store/useChatStore";
+import {
+	useDeleteGroup,
+	useLeaveGroup,
+	useRemoveMember,
+} from "@/hooks/useChatQueries";
 import { useAuthStore } from "@/store/useAuthStore";
 import { toast } from "sonner";
 import type { ErrorResponse } from "@/types/auth";
@@ -20,7 +24,9 @@ interface ChatProfilePanelProps {
 const ChatProfilePanel = ({ isOpen, onClose, chat }: ChatProfilePanelProps) => {
 	const panelRef = useRef<HTMLDivElement>(null);
 	const { user } = useAuthStore();
-	const { deleteGroup, leaveGroup, removeMember } = useChatStore();
+	const deleteGroup = useDeleteGroup();
+	const leaveGroup = useLeaveGroup();
+	const removeMember = useRemoveMember();
 	const [showAddMembers, setShowAddMembers] = useState(false);
 	const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 	const [isDeleting, setIsDeleting] = useState(false);
@@ -51,7 +57,7 @@ const ChatProfilePanel = ({ isOpen, onClose, chat }: ChatProfilePanelProps) => {
 	const handleLeaveGroup = async () => {
 		if (!chat?.id) return;
 		try {
-			await leaveGroup(chat.id);
+			await leaveGroup.mutateAsync(chat.id);
 			onClose();
 		} catch (error) {
 			toast.error((error as ErrorResponse)?.message ?? "Failed to leave group");
@@ -62,7 +68,7 @@ const ChatProfilePanel = ({ isOpen, onClose, chat }: ChatProfilePanelProps) => {
 		if (!chat?.id) return;
 		setIsDeleting(true);
 		try {
-			await deleteGroup(chat.id);
+			await deleteGroup.mutateAsync(chat.id);
 			setShowDeleteConfirm(false);
 			onClose();
 		} catch (error) {
@@ -77,7 +83,7 @@ const ChatProfilePanel = ({ isOpen, onClose, chat }: ChatProfilePanelProps) => {
 	const handleRemoveMember = async (memberId: string) => {
 		if (!chat?.id) return;
 		try {
-			await removeMember(chat.id, memberId);
+			await removeMember.mutateAsync({ groupId: chat.id, userId: memberId });
 		} catch (error) {
 			toast.error(
 				(error as ErrorResponse)?.message ?? "Failed to remove member",

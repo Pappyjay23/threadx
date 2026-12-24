@@ -36,6 +36,7 @@ export const messageApi = {
 			image?: string;
 			conversationId?: string;
 			replyTo?: string;
+			clientId?: string;
 		},
 	) => {
 		const response = await axiosInstance.post(`/messages/${id}`, message);

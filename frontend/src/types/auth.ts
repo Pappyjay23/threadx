@@ -11,6 +11,7 @@ export interface AuthResponse {
 		email: string;
 		picture?: string;
 		authProvider: "email" | "google";
+		isDemo?: boolean;
 		createdAt: string;
 		updatedAt: string;
 	};
@@ -24,6 +25,7 @@ export interface CurrentUserResponse {
 	email: string;
 	picture?: string;
 	authProvider: "email" | "google";
+	isDemo?: boolean;
 	createdAt: string;
 	updatedAt: string;
 }

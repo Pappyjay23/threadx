@@ -1,10 +1,7 @@
 import type { Response } from "express";
 import mongoose from "mongoose";
-import cloudinary from "../config/cloudinary.config.js";
-import { ENV } from "../config/env.config.js";
 import type { AuthRequest } from "../middlewares/auth.middleware.js";
 import Conversation from "../models/conversation.model.js";
-import type { IConversation } from "../models/conversation.model.js";
 import Message from "../models/message.model.js";
 import User from "../models/user.model.js";
 import type { IUser } from "../models/user.model.js";
@@ -12,8 +9,23 @@ import {
 	sendErrorResponse,
 	sendSuccessResponse,
 } from "../utils/response.utils.js";
-import { getReceiverSocketId, io } from "../config/socket.config.js";
+import { logger } from "../config/logger.config.js";
+import { emitToUser, emitToUsers } from "../config/socket.config.js";
 import { reconcileUnreadCount } from "../utils/conversation.utils.js";
+import {
+	CLOUDINARY_FOLDERS,
+	createUploadSignature,
+	destroyCloudinaryAsset,
+	isCloudinaryUrlForFolder,
+} from "../utils/cloudinary.utils.js";
+import { escapeRegex, isObjectIdString } from "../utils/validation.utils.js";
+import {
+	addMembersSchema,
+	createGroupSchema,
+	removeMemberSchema,
+	sendMessageSchema,
+	updateGroupSchema,
+} from "../schemas/message.schema.js";
 
 const CONTACTS_PAGE_LIMIT = 20;
 const MESSAGES_PAGE_LIMIT = 30;
@@ -25,20 +37,30 @@ export const getContacts = async (req: AuthRequest, res: Response) => {
 
 		const page = Math.max(1, parseInt(req.query.page as string) || 1);
 		const limit = CONTACTS_PAGE_LIMIT;
-		const search = (req.query.search as string)?.trim() ?? "";
+		const search = ((req.query.search as string) ?? "").trim().slice(0, 100);
 
+		const viewer = await User.findById(loggedInUserId)
+			.select("isDemo")
+			.lean();
+		const isDemoViewer = viewer?.isDemo === true;
+
+		// Escape user input so it is matched literally (no regex injection/ReDoS).
+		const safeSearch = escapeRegex(search);
 		const searchFilter = search
 			? {
 					$or: [
-						{ firstName: { $regex: search, $options: "i" } },
-						{ lastName: { $regex: search, $options: "i" } },
-						{ email: { $regex: search, $options: "i" } },
+						{ firstName: { $regex: safeSearch, $options: "i" } },
+						{ lastName: { $regex: safeSearch, $options: "i" } },
+						{ email: { $regex: safeSearch, $options: "i" } },
 					],
 				}
 			: {};
 
 		const filter = {
 			_id: { $ne: loggedInUserId },
+			// Demo accounts only ever see other demo accounts, and real accounts
+			// never see demo accounts.
+			...(isDemoViewer ? { isDemo: true } : { isDemo: { $ne: true } }),
 			...searchFilter,
 		};
 
@@ -73,7 +95,7 @@ export const getContacts = async (req: AuthRequest, res: Response) => {
 			},
 		});
 	} catch (error) {
-		console.log("Error in getContacts:", error);
+		logger.error({ err: error }, "Error in getContacts");
 		sendErrorResponse(res, 500, "Error fetching contacts");
 	}
 };
@@ -233,7 +255,7 @@ export const getChats = async (req: AuthRequest, res: Response) => {
 
 		sendSuccessResponse(res, 200, "Chats fetched successfully", filteredChats);
 	} catch (error) {
-		console.log("Error in getChats:", error);
+		logger.error({ err: error }, "Error in getChats");
 		sendErrorResponse(res, 500, "Error fetching chats");
 	}
 };
@@ -253,6 +275,8 @@ export const getMessagesByConversationId = async (
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
 		if (!conversationId)
 			return sendErrorResponse(res, 400, "Conversation id not provided");
+		if (!isObjectIdString(conversationId))
+			return sendErrorResponse(res, 400, "Invalid conversation id");
 
 		const conversation = await Conversation.findById(conversationId);
 		if (!conversation)
@@ -264,6 +288,9 @@ export const getMessagesByConversationId = async (
 		}
 
 		const cursor = req.query.cursor as string | undefined;
+		if (cursor && !isObjectIdString(cursor)) {
+			return sendErrorResponse(res, 400, "Invalid cursor");
+		}
 		const limit = MESSAGES_PAGE_LIMIT;
 
 		const isDirect = conversation.type === "direct" || !conversation.type;
@@ -339,7 +366,7 @@ export const getMessagesByConversationId = async (
 			lastReadAt,
 		});
 	} catch (error) {
-		console.log("Error in getMessagesByConversationId:", error);
+		logger.error({ err: error }, "Error in getMessagesByConversationId");
 		sendErrorResponse(res, 500, "Error fetching messages");
 	}
 };
@@ -356,6 +383,8 @@ export const getMessagesByUserId = async (req: AuthRequest, res: Response) => {
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
 		if (!userToChatId)
 			return sendErrorResponse(res, 400, "Chat id not provided");
+		if (!isObjectIdString(userToChatId))
+			return sendErrorResponse(res, 400, "Invalid user id");
 
 		// Find direct conversation (handle both legacy and new)
 		const participants = [loggedInUserId as string, userToChatId as string]
@@ -370,6 +399,9 @@ export const getMessagesByUserId = async (req: AuthRequest, res: Response) => {
 		if (!conversation) {
 			// Fall back to old message query for legacy messages without a conversation
 			const cursor = req.query.cursor as string | undefined;
+			if (cursor && !isObjectIdString(cursor)) {
+				return sendErrorResponse(res, 400, "Invalid cursor");
+			}
 			const limit = MESSAGES_PAGE_LIMIT;
 
 			const filter: Record<string, unknown> = {
@@ -409,25 +441,13 @@ export const getMessagesByUserId = async (req: AuthRequest, res: Response) => {
 		req.params.id = conversation._id.toString();
 		return getMessagesByConversationId(req, res);
 	} catch (error) {
-		console.log("Error in getMessagesByUserId:", error);
+		logger.error({ err: error }, "Error in getMessagesByUserId");
 		sendErrorResponse(res, 500, "Error fetching messages");
 	}
 };
 
-export const uploadMessageSignature = (req: AuthRequest, res: Response) => {
-	const timestamp = Math.round(Date.now() / 1000);
-	const folder = "threadx/messages";
-	const signature = cloudinary.utils.api_sign_request(
-		{ timestamp, folder },
-		ENV.CLOUDINARY_API_SECRET!,
-	);
-	res.json({
-		timestamp,
-		signature,
-		cloudName: ENV.CLOUDINARY_CLOUD_NAME,
-		apiKey: ENV.CLOUDINARY_API_KEY,
-		folder,
-	});
+export const uploadMessageSignature = (_req: AuthRequest, res: Response) => {
+	res.json(createUploadSignature(CLOUDINARY_FOLDERS.messages));
 };
 
 export const sendMessage = async (req: AuthRequest, res: Response) => {
@@ -435,11 +455,27 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 		const loggedInUserId = req.user?.id;
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
 
-		const partnerId = req.params.id;
-		const { text, image, conversationId, replyTo } = req.body;
+		const rawPartnerId = req.params.id;
+		const partnerId =
+			typeof rawPartnerId === "string" ? rawPartnerId : rawPartnerId?.[0];
 
-		if (!text && !image)
-			return res.status(400).json({ message: "Text or image is required." });
+		const parsed = sendMessageSchema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return sendErrorResponse(
+				res,
+				400,
+				parsed.error.issues[0]?.message ?? "Invalid message payload",
+			);
+		}
+		const { text, image, conversationId, replyTo, clientId } = parsed.data;
+
+		if (image && !isCloudinaryUrlForFolder(image, CLOUDINARY_FOLDERS.messages)) {
+			return sendErrorResponse(
+				res,
+				400,
+				"Image must be uploaded through ThreadX before sending",
+			);
+		}
 
 		let conversation;
 
@@ -459,18 +495,29 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 			}
 		}
 
-		// If no conversation found yet (new direct chat or invalid conversationId), use partnerId
+		// No conversation yet (first message to a contact, or a legacy id) — use partnerId
 		if (!conversation && partnerId) {
-			if (loggedInUserId === partnerId)
-				return res
-					.status(400)
-					.json({ message: "You cannot send a message to yourself." });
+			if (!isObjectIdString(partnerId)) {
+				return sendErrorResponse(res, 400, "Invalid recipient id");
+			}
+			if (loggedInUserId === partnerId) {
+				return sendErrorResponse(res, 400, "You cannot send a message to yourself.");
+			}
 
-			const receiverExists = await User.exists({ _id: partnerId });
-			if (!receiverExists)
-				return res.status(404).json({ message: "Receiver not found." });
+			const [sender, receiver] = await Promise.all([
+				User.findById(loggedInUserId).select("isDemo").lean(),
+				User.findById(partnerId).select("isDemo").lean(),
+			]);
+			if (!receiver) return sendErrorResponse(res, 404, "Receiver not found.");
+			if (Boolean(sender?.isDemo) !== Boolean(receiver.isDemo)) {
+				return sendErrorResponse(
+					res,
+					403,
+					"Demo accounts can only message demo accounts.",
+				);
+			}
 
-			const participants = [loggedInUserId as string, partnerId as string]
+			const participants = [loggedInUserId, partnerId]
 				.sort()
 				.map((id) => new mongoose.Types.ObjectId(id));
 
@@ -487,6 +534,18 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 				400,
 				"Conversation ID or Partner ID is required",
 			);
+		}
+
+		if (replyTo) {
+			const replyTarget = await Message.findById(replyTo).select(
+				"conversationId",
+			);
+			if (
+				!replyTarget ||
+				replyTarget.conversationId.toString() !== conversation._id.toString()
+			) {
+				return sendErrorResponse(res, 400, "Invalid reply target");
+			}
 		}
 
 		const message = await Message.create({
@@ -511,13 +570,17 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 			}
 		});
 
-		await Conversation.findByIdAndUpdate(conversation._id, {
-			$set: { lastMessageAt: new Date() },
-			$inc: unreadUpdates,
-			$unset: Object.fromEntries(
-				conversation.participants.map((p) => [`hidden.${p.toString()}`, ""]),
-			),
-		});
+		const updatedConversation = await Conversation.findByIdAndUpdate(
+			conversation._id,
+			{
+				$set: { lastMessageAt: new Date() },
+				$inc: unreadUpdates,
+				$unset: Object.fromEntries(
+					conversation.participants.map((p) => [`hidden.${p.toString()}`, ""]),
+				),
+			},
+			{ returnDocument: "after" },
+		);
 
 		const populatedMessage = await Message.findById((message as any)._id)
 			.populate("senderId", "firstName lastName picture")
@@ -528,15 +591,23 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 
 		if (!populatedMessage) throw new Error("Failed to fetch populated message");
 
-		conversation.participants.forEach((p) => {
-			const pId = p.toString();
-			if (pId !== loggedInUserId) {
-				const socketId = getReceiverSocketId(pId);
-				if (socketId) {
-					io.to(socketId).emit("newMessage", populatedMessage);
-				}
-			}
+		const participantIds = conversation.participants.map((p) => p.toString());
+		const conversationIdStr = conversation._id.toString();
+
+		// Broadcast to every participant's sockets (including the sender's other
+		// tabs); `tempId` lets the originating tab reconcile its optimistic entry.
+		emitToUsers(participantIds, "newMessage", {
+			...populatedMessage.toObject(),
+			tempId: clientId ?? null,
 		});
+
+		for (const participantId of participantIds) {
+			if (participantId === loggedInUserId) continue;
+			emitToUser(participantId, "unreadUpdate", {
+				conversationId: conversationIdStr,
+				count: updatedConversation?.unreadCount?.get(participantId) ?? 0,
+			});
+		}
 
 		sendSuccessResponse(
 			res,
@@ -545,7 +616,7 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 			populatedMessage,
 		);
 	} catch (error) {
-		console.log("Error in sendMessage:", error);
+		logger.error({ err: error }, "Error in sendMessage");
 		sendErrorResponse(res, 500, "Error sending message");
 	}
 };
@@ -553,26 +624,61 @@ export const sendMessage = async (req: AuthRequest, res: Response) => {
 export const markAsRead = async (req: AuthRequest, res: Response) => {
 	try {
 		const loggedInUserId = req.user?.id;
-		const conversationId = req.params.id;
+		const rawConversationId = req.params.id;
+		const conversationId =
+			typeof rawConversationId === "string"
+				? rawConversationId
+				: rawConversationId?.[0];
 
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
 		if (!conversationId)
 			return sendErrorResponse(res, 400, "Conversation id not provided");
+		if (!isObjectIdString(conversationId))
+			return sendErrorResponse(res, 400, "Invalid conversation id");
 
-		await Conversation.findByIdAndUpdate(
+		const conversation = await Conversation.findById(conversationId).select(
+			"participants",
+		);
+		if (!conversation)
+			return sendErrorResponse(res, 404, "Conversation not found");
+		if (
+			!conversation.participants.some((p) => p.toString() === loggedInUserId)
+		) {
+			return sendErrorResponse(res, 403, "Forbidden — not a participant");
+		}
+
+		const readAt = new Date();
+		const updatedConversation = await Conversation.findByIdAndUpdate(
 			conversationId,
 			{
 				$set: {
-					[`lastReadAt.${loggedInUserId}`]: new Date(),
+					[`lastReadAt.${loggedInUserId}`]: readAt,
 					[`unreadCount.${loggedInUserId}`]: 0,
 				},
 			},
 			{ returnDocument: "after" },
 		);
 
+		const participantIds = conversation.participants.map((p) => p.toString());
+		// Sync the reader's other tabs and let everyone else clear receipts.
+		emitToUser(loggedInUserId, "unreadUpdate", {
+			conversationId,
+			count: 0,
+		});
+		emitToUsers(
+			participantIds.filter((participantId) => participantId !== loggedInUserId),
+			"messagesRead",
+			{
+				conversationId,
+				userId: loggedInUserId,
+				lastReadAt:
+					updatedConversation?.lastReadAt?.get(loggedInUserId) ?? readAt,
+			},
+		);
+
 		sendSuccessResponse(res, 200, "Messages marked as read");
 	} catch (error) {
-		console.log("Error in markAsRead:", error);
+		logger.error({ err: error }, "Error in markAsRead");
 		sendErrorResponse(res, 500, "Error marking messages as read");
 	}
 };
@@ -580,24 +686,50 @@ export const markAsRead = async (req: AuthRequest, res: Response) => {
 export const createGroup = async (req: AuthRequest, res: Response) => {
 	try {
 		const loggedInUserId = req.user?.id;
-		const { name, participants, groupAvatar } = req.body;
-
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
-		if (
-			!name ||
-			!participants ||
-			!Array.isArray(participants) ||
-			participants.length === 0
-		) {
+
+		const parsed = createGroupSchema.safeParse(req.body ?? {});
+		if (!parsed.success) {
 			return sendErrorResponse(
 				res,
 				400,
-				"Group name and at least one participant are required",
+				parsed.error.issues[0]?.message ?? "Invalid group payload",
 			);
 		}
+		const { name, participants, groupAvatar } = parsed.data;
 
-		// Ensure all participant IDs are valid
+		if (
+			groupAvatar &&
+			!isCloudinaryUrlForFolder(groupAvatar, CLOUDINARY_FOLDERS.groupAvatars)
+		) {
+			return sendErrorResponse(res, 400, "Invalid group avatar URL");
+		}
+
 		const allParticipants = [...new Set([loggedInUserId, ...participants])];
+
+		const [creator, participantUsers] = await Promise.all([
+			User.findById(loggedInUserId).select("isDemo").lean(),
+			User.find({ _id: { $in: allParticipants } }).select("isDemo").lean(),
+		]);
+		if (!creator) return sendErrorResponse(res, 401, "Unauthorized");
+		if (participantUsers.length !== allParticipants.length) {
+			return sendErrorResponse(
+				res,
+				400,
+				"One or more participants do not exist",
+			);
+		}
+		if (
+			participantUsers.some(
+				(user) => Boolean(user.isDemo) !== Boolean(creator.isDemo),
+			)
+		) {
+			return sendErrorResponse(
+				res,
+				403,
+				"Demo accounts can only share groups with other demo accounts",
+			);
+		}
 
 		const conversation = await Conversation.create({
 			type: "group",
@@ -608,9 +740,11 @@ export const createGroup = async (req: AuthRequest, res: Response) => {
 			lastMessageAt: new Date(),
 		});
 
+		emitToUsers(allParticipants, "chatsChanged", {});
+
 		sendSuccessResponse(res, 201, "Group created successfully", conversation);
 	} catch (error) {
-		console.log("Error in createGroup:", error);
+		logger.error({ err: error }, "Error in createGroup");
 		sendErrorResponse(res, 500, "Error creating group");
 	}
 };
@@ -618,8 +752,30 @@ export const createGroup = async (req: AuthRequest, res: Response) => {
 export const updateGroup = async (req: AuthRequest, res: Response) => {
 	try {
 		const loggedInUserId = req.user?.id;
-		const { id } = req.params;
-		const { name, groupAvatar } = req.body;
+		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
+		const rawId = req.params.id;
+		const id = typeof rawId === "string" ? rawId : rawId?.[0];
+		if (!id) return sendErrorResponse(res, 400, "Group id not provided");
+		if (!isObjectIdString(id)) {
+			return sendErrorResponse(res, 400, "Invalid group id");
+		}
+
+		const parsed = updateGroupSchema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return sendErrorResponse(
+				res,
+				400,
+				parsed.error.issues[0]?.message ?? "Invalid group payload",
+			);
+		}
+		const { name, groupAvatar } = parsed.data;
+
+		if (
+			groupAvatar &&
+			!isCloudinaryUrlForFolder(groupAvatar, CLOUDINARY_FOLDERS.groupAvatars)
+		) {
+			return sendErrorResponse(res, 400, "Invalid group avatar URL");
+		}
 
 		const group = await Conversation.findById(id);
 		if (!group || group.type !== "group")
@@ -627,13 +783,19 @@ export const updateGroup = async (req: AuthRequest, res: Response) => {
 		if (group.admin?.toString() !== loggedInUserId)
 			return sendErrorResponse(res, 403, "Only admin can update group");
 
-		group.name = name || group.name;
-		group.groupAvatar = groupAvatar || group.groupAvatar;
+		if (name) group.name = name;
+		if (groupAvatar) group.groupAvatar = groupAvatar;
 		await group.save();
+
+		emitToUsers(
+			group.participants.map((participant) => participant.toString()),
+			"chatsChanged",
+			{},
+		);
 
 		sendSuccessResponse(res, 200, "Group updated successfully", group);
 	} catch (error) {
-		console.log("Error in updateGroup:", error);
+		logger.error({ err: error }, "Error in updateGroup");
 		sendErrorResponse(res, 500, "Error updating group");
 	}
 };
@@ -641,8 +803,23 @@ export const updateGroup = async (req: AuthRequest, res: Response) => {
 export const addMembers = async (req: AuthRequest, res: Response) => {
 	try {
 		const loggedInUserId = req.user?.id;
-		const { id } = req.params;
-		const { participants } = req.body;
+		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
+		const rawId = req.params.id;
+		const id = typeof rawId === "string" ? rawId : rawId?.[0];
+		if (!id) return sendErrorResponse(res, 400, "Group id not provided");
+		if (!isObjectIdString(id)) {
+			return sendErrorResponse(res, 400, "Invalid group id");
+		}
+
+		const parsed = addMembersSchema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return sendErrorResponse(
+				res,
+				400,
+				parsed.error.issues[0]?.message ?? "Invalid member payload",
+			);
+		}
+		const { participants } = parsed.data;
 
 		const group = await Conversation.findById(id);
 		if (!group || group.type !== "group")
@@ -650,17 +827,51 @@ export const addMembers = async (req: AuthRequest, res: Response) => {
 		if (group.admin?.toString() !== loggedInUserId)
 			return sendErrorResponse(res, 403, "Only admin can add members");
 
+		const newIds = [...new Set(participants)].filter(
+			(participantId) =>
+				!group.participants.some((p) => p.toString() === participantId),
+		);
+
+		if (newIds.length > 0) {
+			const [admin, newUsers] = await Promise.all([
+				User.findById(loggedInUserId).select("isDemo").lean(),
+				User.find({ _id: { $in: newIds } }).select("isDemo").lean(),
+			]);
+			if (newUsers.length !== newIds.length) {
+				return sendErrorResponse(
+					res,
+					400,
+					"One or more participants do not exist",
+				);
+			}
+			if (
+				newUsers.some(
+					(user) => Boolean(user.isDemo) !== Boolean(admin?.isDemo),
+				)
+			) {
+				return sendErrorResponse(
+					res,
+					403,
+					"Demo accounts can only share groups with other demo accounts",
+				);
+			}
+		}
+
 		group.participants = [
-			...new Set([
-				...group.participants.map((p) => p.toString()),
-				...participants,
-			]),
-		].map((p) => new mongoose.Types.ObjectId(p));
+			...group.participants,
+			...newIds.map((participantId) => new mongoose.Types.ObjectId(participantId)),
+		];
 		await group.save();
+
+		emitToUsers(
+			group.participants.map((participant) => participant.toString()),
+			"chatsChanged",
+			{},
+		);
 
 		sendSuccessResponse(res, 200, "Members added successfully", group);
 	} catch (error) {
-		console.log("Error in addMembers:", error);
+		logger.error({ err: error }, "Error in addMembers");
 		sendErrorResponse(res, 500, "Error adding members");
 	}
 };
@@ -668,8 +879,23 @@ export const addMembers = async (req: AuthRequest, res: Response) => {
 export const removeMember = async (req: AuthRequest, res: Response) => {
 	try {
 		const loggedInUserId = req.user?.id;
-		const { id } = req.params;
-		const { userId } = req.body;
+		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
+		const rawId = req.params.id;
+		const id = typeof rawId === "string" ? rawId : rawId?.[0];
+		if (!id) return sendErrorResponse(res, 400, "Group id not provided");
+		if (!isObjectIdString(id)) {
+			return sendErrorResponse(res, 400, "Invalid group id");
+		}
+
+		const parsed = removeMemberSchema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return sendErrorResponse(
+				res,
+				400,
+				parsed.error.issues[0]?.message ?? "Invalid member payload",
+			);
+		}
+		const { userId } = parsed.data;
 
 		const group = await Conversation.findById(id);
 		if (!group || group.type !== "group")
@@ -684,9 +910,15 @@ export const removeMember = async (req: AuthRequest, res: Response) => {
 		);
 		await group.save();
 
+		emitToUsers(
+			[...group.participants.map((p) => p.toString()), userId],
+			"chatsChanged",
+			{},
+		);
+
 		sendSuccessResponse(res, 200, "Member removed successfully", group);
 	} catch (error) {
-		console.log("Error in removeMember:", error);
+		logger.error({ err: error }, "Error in removeMember");
 		sendErrorResponse(res, 500, "Error removing member");
 	}
 };
@@ -694,7 +926,13 @@ export const removeMember = async (req: AuthRequest, res: Response) => {
 export const leaveGroup = async (req: AuthRequest, res: Response) => {
 	try {
 		const loggedInUserId = req.user?.id;
-		const { id } = req.params;
+		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
+		const rawId = req.params.id;
+		const id = typeof rawId === "string" ? rawId : rawId?.[0];
+		if (!id) return sendErrorResponse(res, 400, "Group id not provided");
+		if (!isObjectIdString(id)) {
+			return sendErrorResponse(res, 400, "Invalid group id");
+		}
 
 		const group = await Conversation.findById(id);
 		if (!group || group.type !== "group")
@@ -711,9 +949,18 @@ export const leaveGroup = async (req: AuthRequest, res: Response) => {
 		);
 		await group.save();
 
+		emitToUsers(
+			[
+				...group.participants.map((p) => p.toString()),
+				loggedInUserId,
+			],
+			"chatsChanged",
+			{},
+		);
+
 		sendSuccessResponse(res, 200, "Left group successfully");
 	} catch (error) {
-		console.log("Error in leaveGroup:", error);
+		logger.error({ err: error }, "Error in leaveGroup");
 		sendErrorResponse(res, 500, "Error leaving group");
 	}
 };
@@ -726,6 +973,9 @@ export const deleteGroup = async (req: AuthRequest, res: Response) => {
 
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
 		if (!id) return sendErrorResponse(res, 400, "Group id not provided");
+		if (!isObjectIdString(id)) {
+			return sendErrorResponse(res, 400, "Invalid group id");
+		}
 
 		const group = await Conversation.findById(id);
 		if (!group || group.type !== "group")
@@ -733,30 +983,18 @@ export const deleteGroup = async (req: AuthRequest, res: Response) => {
 		if (group.admin?.toString() !== loggedInUserId)
 			return sendErrorResponse(res, 403, "Only admin can delete the group");
 
-		// Delete group avatar from Cloudinary if it exists
-		if (group.groupAvatar) {
-			const urlParts = group.groupAvatar.split("/");
-			const publicId = urlParts.slice(-3).join("/").split(".")[0];
-			if (publicId) {
-				await cloudinary.uploader.destroy(publicId);
-			}
-		}
-
-		// Delete all messages with images in this conversation from Cloudinary
+		// Remove the group avatar and all message images from Cloudinary (best effort).
 		const messagesWithImages = await Message.find({
 			conversationId: id,
 			image: { $exists: true, $ne: "" },
-		});
+		}).select("image");
 
-		for (const message of messagesWithImages) {
-			if (message.image) {
-				const urlParts = message.image.split("/");
-				const publicId = urlParts.slice(-3).join("/").split(".")[0];
-				if (publicId) {
-					await cloudinary.uploader.destroy(publicId);
-				}
-			}
-		}
+		await Promise.all([
+			destroyCloudinaryAsset(group.groupAvatar),
+			...messagesWithImages.map((message) =>
+				destroyCloudinaryAsset(message.image),
+			),
+		]);
 
 		const conversationObjectId = new mongoose.Types.ObjectId(id);
 
@@ -766,9 +1004,15 @@ export const deleteGroup = async (req: AuthRequest, res: Response) => {
 		// Delete the conversation itself
 		await Conversation.findByIdAndDelete(id);
 
+		emitToUsers(
+			group.participants.map((participant) => participant.toString()),
+			"chatsChanged",
+			{},
+		);
+
 		sendSuccessResponse(res, 200, "Group deleted successfully");
 	} catch (error) {
-		console.log("Error in deleteGroup:", error);
+		logger.error({ err: error }, "Error in deleteGroup");
 		sendErrorResponse(res, 500, "Error deleting group");
 	}
 };
@@ -785,6 +1029,9 @@ export const deleteDirectChat = async (req: AuthRequest, res: Response) => {
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
 		if (!conversationId)
 			return sendErrorResponse(res, 400, "Conversation id not provided");
+		if (!isObjectIdString(conversationId)) {
+			return sendErrorResponse(res, 400, "Invalid conversation id");
+		}
 
 		const conversation = await Conversation.findById(conversationId);
 		if (!conversation)
@@ -812,27 +1059,18 @@ export const deleteDirectChat = async (req: AuthRequest, res: Response) => {
 			$pull: { pinnedChats: new mongoose.Types.ObjectId(conversationId) },
 		});
 
+		// Keep the user's other tabs in sync (hide is per-user).
+		emitToUser(loggedInUserId, "chatsChanged", {});
+
 		sendSuccessResponse(res, 200, "Chat deleted successfully");
 	} catch (error) {
-		console.log("Error in deleteDirectChat:", error);
+		logger.error({ err: error }, "Error in deleteDirectChat");
 		sendErrorResponse(res, 500, "Error deleting chat");
 	}
 };
 
-export const uploadGroupAvatarSignature = (req: AuthRequest, res: Response) => {
-	const timestamp = Math.round(Date.now() / 1000);
-	const folder = "threadx/group-avatars";
-	const signature = cloudinary.utils.api_sign_request(
-		{ timestamp, folder },
-		ENV.CLOUDINARY_API_SECRET!,
-	);
-	res.json({
-		timestamp,
-		signature,
-		cloudName: ENV.CLOUDINARY_CLOUD_NAME,
-		apiKey: ENV.CLOUDINARY_API_KEY,
-		folder,
-	});
+export const uploadGroupAvatarSignature = (_req: AuthRequest, res: Response) => {
+	res.json(createUploadSignature(CLOUDINARY_FOLDERS.groupAvatars));
 };
 
 export const deleteMessage = async (req: AuthRequest, res: Response) => {
@@ -840,7 +1078,15 @@ export const deleteMessage = async (req: AuthRequest, res: Response) => {
 		const loggedInUserId = req.user?.id;
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
 
-		const { messageId } = req.params;
+		const rawMessageId = req.params.messageId;
+		const messageId =
+			typeof rawMessageId === "string" ? rawMessageId : rawMessageId?.[0];
+		if (!messageId) {
+			return sendErrorResponse(res, 400, "Message id not provided");
+		}
+		if (!isObjectIdString(messageId)) {
+			return sendErrorResponse(res, 400, "Invalid message id");
+		}
 
 		const message = await Message.findById(messageId);
 		if (!message) return sendErrorResponse(res, 404, "Message not found");
@@ -853,11 +1099,9 @@ export const deleteMessage = async (req: AuthRequest, res: Response) => {
 			);
 		}
 
-		// If message has an image, delete it from Cloudinary first
+		// If the message has an image, delete it from Cloudinary first (best effort).
 		if (message.image) {
-			const urlParts = message.image.split("/");
-			const publicId = urlParts.slice(-3).join("/").split(".")[0];
-			await cloudinary.uploader.destroy(publicId!);
+			await destroyCloudinaryAsset(message.image);
 		}
 
 		const conversationId = message.conversationId.toString();
@@ -870,14 +1114,25 @@ export const deleteMessage = async (req: AuthRequest, res: Response) => {
 
 		// Reconcile unread counts for ALL participants in the conversation
 		if (participants.length > 0) {
-			await Promise.all(
-				participants.map((pId) => reconcileUnreadCount(conversationId, pId)),
+			const counts = await Promise.all(
+				participants.map(async (pId) => ({
+					pId,
+					count: await reconcileUnreadCount(conversationId, pId),
+				})),
 			);
+			for (const { pId, count } of counts) {
+				emitToUser(pId, "unreadUpdate", { conversationId, count });
+			}
 		}
+
+		emitToUsers(participants, "messageDeleted", {
+			messageId,
+			conversationId,
+		});
 
 		sendSuccessResponse(res, 200, "Message deleted successfully", null);
 	} catch (error) {
-		console.log("Error in deleteMessage:", error);
+		logger.error({ err: error }, "Error in deleteMessage");
 		sendErrorResponse(res, 500, "Error deleting message");
 	}
 };
@@ -894,6 +1149,21 @@ export const pinChat = async (req: AuthRequest, res: Response) => {
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
 		if (!conversationId)
 			return sendErrorResponse(res, 400, "Conversation id not provided");
+		if (!isObjectIdString(conversationId)) {
+			return sendErrorResponse(res, 400, "Invalid conversation id");
+		}
+
+		// A user may only pin conversations they participate in.
+		const conversation = await Conversation.findById(conversationId).select(
+			"participants",
+		);
+		if (!conversation)
+			return sendErrorResponse(res, 404, "Conversation not found");
+		if (
+			!conversation.participants.some((p) => p.toString() === loggedInUserId)
+		) {
+			return sendErrorResponse(res, 403, "Forbidden — not a participant");
+		}
 
 		const user = await User.findById(loggedInUserId);
 		if (!user) return sendErrorResponse(res, 404, "User not found");
@@ -918,12 +1188,14 @@ export const pinChat = async (req: AuthRequest, res: Response) => {
 			);
 		}
 
+		emitToUser(loggedInUserId, "chatsChanged", {});
+
 		sendSuccessResponse(res, 200, isPinned ? "Chat unpinned" : "Chat pinned", {
 			pinnedChats: updatedUser?.pinnedChats || [],
 			isPinned: !isPinned,
 		});
 	} catch (error) {
-		console.log("Error in pinChat:", error);
+		logger.error({ err: error }, "Error in pinChat");
 		sendErrorResponse(res, 500, "Error pinning chat");
 	}
 };

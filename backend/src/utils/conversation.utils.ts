@@ -1,7 +1,6 @@
 import mongoose from "mongoose";
 import Message from "../models/message.model.js";
 import Conversation from "../models/conversation.model.js";
-import type { IConversation } from "../models/conversation.model.js";
 
 /**
  * Reconciles the unread count for a specific user in a conversation.

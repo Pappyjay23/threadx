@@ -14,10 +14,17 @@ export const generateAccessToken = (userId: string, email: string) => {
 	});
 };
 
-export const generateRefreshToken = (userId: string) => {
-	return jwt.sign({ id: userId }, ENV.JWT_REFRESH_SECRET as string, {
-		expiresIn: (ENV.JWT_REFRESH_TOKEN_EXPIRES_IN || "7d") as StringValue,
-	});
+export const generateRefreshToken = (userId: string, familyId: string) => {
+	return jwt.sign(
+		// `jti` guarantees every rotation produces a distinct token even when
+		// two refreshes happen within the same second; `family` groups all
+		// rotations of one login for reuse detection.
+		{ id: userId, jti: crypto.randomUUID(), family: familyId },
+		ENV.JWT_REFRESH_SECRET as string,
+		{
+			expiresIn: (ENV.JWT_REFRESH_TOKEN_EXPIRES_IN || "7d") as StringValue,
+		},
+	);
 };
 
 export const generatePasswordResetToken = (): string => {

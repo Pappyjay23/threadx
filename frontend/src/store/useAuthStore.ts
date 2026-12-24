@@ -1,15 +1,37 @@
-import axios from "axios";
 import { create } from "zustand";
 import { toast } from "sonner";
-import Cookies from "js-cookie";
 import { authApi } from "@/api/auth";
 import { userApi } from "@/api/user";
 import type { AuthResponse, ErrorResponse } from "@/types/auth";
-import { axiosInstance, BASE_URL } from "@/config/axios";
+import {
+	axiosInstance,
+	BASE_URL,
+	getErrorStatus,
+	isNetworkError,
+} from "@/config/axios";
+import { getAccessToken, setAccessToken } from "@/config/token";
 import { io, type Socket } from "socket.io-client";
-import useChatStore from "./useChatStore";
+import { markServerUnreachable, waitForServer } from "./useServerStatus";
 
 type User = AuthResponse["user"];
+
+const SERVER_UNREACHABLE_MESSAGE =
+	"The demo server didn't wake up in time. Give it a moment and try again.";
+
+/** Waits for the API (waking a free-tier host if needed) before an auth call. */
+const ensureServerAwake = async () => {
+	const ready = await waitForServer();
+	if (!ready) {
+		toast.error(SERVER_UNREACHABLE_MESSAGE);
+		throw new Error("SERVER_UNREACHABLE");
+	}
+};
+
+const handleAuthFailure = (error: unknown, fallbackMessage: string) => {
+	if (isNetworkError(error)) markServerUnreachable();
+	const message = (error as ErrorResponse)?.message ?? fallbackMessage;
+	toast.error(message);
+};
 
 type AuthStore = {
 	isAuthenticated: boolean;
@@ -28,7 +50,7 @@ type AuthStore = {
 		email: string,
 		password: string,
 	) => Promise<void>;
-	googleLogin: (credential: string) => Promise<void>;
+	googleLogin: (code: string) => Promise<void>;
 	logout: () => Promise<void>;
 	updateProfile: (profilePic: string) => Promise<void>;
 	connectSocket: () => void;
@@ -46,28 +68,28 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 	setIsLoading: (isLoading) => set({ isLoading }),
 
 	clearAuthState: () => {
-		Cookies.remove("accessToken");
+		setAccessToken(null);
 		set({ user: null, isAuthenticated: false });
 	},
 
 	checkAuth: async () => {
-		const hasToken = Cookies.get("accessToken");
+		// Free-tier hosts sleep: wait for the API instead of hanging on a request.
+		const ready = await waitForServer();
+		if (!ready) {
+			set({ isLoading: false });
+			return;
+		}
 
-		if (!hasToken) {
-			try {
-				const { accessToken } = await authApi.refresh();
-				Cookies.set("accessToken", accessToken);
-			} catch (err) {
-				const status = axios.isAxiosError(err)
-					? err.response?.status
-					: undefined;
-				if (status === 401 || status === 403) {
-					Cookies.remove("accessToken");
-					set({ user: null, isAuthenticated: false });
-				}
-				set({ isLoading: false });
-				return;
-			}
+		// The access token lives in memory only, so every boot rehydrates the
+		// session from the httpOnly refresh cookie.
+		try {
+			const { accessToken } = await authApi.refresh();
+			setAccessToken(accessToken);
+		} catch (err) {
+			setAccessToken(null);
+			if (isNetworkError(err)) markServerUnreachable();
+			set({ user: null, isAuthenticated: false, isLoading: false });
+			return;
 		}
 
 		try {
@@ -75,9 +97,10 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 			set({ user: currentUser, isAuthenticated: true });
 			get().connectSocket();
 		} catch (err) {
-			const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+			if (isNetworkError(err)) markServerUnreachable();
+			const status = getErrorStatus(err);
 			if (status === 401 || status === 403) {
-				Cookies.remove("accessToken");
+				setAccessToken(null);
 				set({ user: null, isAuthenticated: false });
 			}
 		} finally {
@@ -86,21 +109,22 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 	},
 
 	login: async (email, password) => {
+		await ensureServerAwake();
 		try {
 			const response: AuthResponse = await authApi.login({ email, password });
-			Cookies.set("accessToken", response.accessToken);
+			setAccessToken(response.accessToken);
 			set({ user: response.user, isAuthenticated: true });
 
 			get().connectSocket();
 		} catch (error: unknown) {
 			console.error("Error logging in:", error);
-			const message = (error as ErrorResponse)?.message ?? "Login failed";
-			toast.error(message);
+			handleAuthFailure(error, "Login failed");
 			throw error;
 		}
 	},
 
 	signup: async (firstName, lastName, email, password) => {
+		await ensureServerAwake();
 		try {
 			const response: AuthResponse = await authApi.signup({
 				firstName,
@@ -108,28 +132,26 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 				email,
 				password,
 			});
-			Cookies.set("accessToken", response.accessToken);
+			setAccessToken(response.accessToken);
 			set({ user: response.user, isAuthenticated: true });
 
 			get().connectSocket();
 		} catch (error: unknown) {
-			const message = (error as ErrorResponse)?.message ?? "Signup failed";
-			toast.error(message);
+			handleAuthFailure(error, "Signup failed");
 			throw error;
 		}
 	},
 
-	googleLogin: async (accessToken) => {
+	googleLogin: async (code) => {
+		await ensureServerAwake();
 		try {
-			const response: AuthResponse = await authApi.googleLogin(accessToken);
-			Cookies.set("accessToken", response.accessToken);
+			const response: AuthResponse = await authApi.googleLogin(code);
+			setAccessToken(response.accessToken);
 			set({ user: response.user, isAuthenticated: true });
 
 			get().connectSocket();
 		} catch (error: unknown) {
-			const message =
-				(error as ErrorResponse)?.message ?? "Google login failed";
-			toast.error(message);
+			handleAuthFailure(error, "Google login failed");
 			throw error;
 		}
 	},
@@ -142,7 +164,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 		} catch (error) {
 			console.error("Logout error:", error);
 		} finally {
-			Cookies.remove("accessToken");
+			setAccessToken(null);
 			set({ user: null, isAuthenticated: false });
 		}
 	},
@@ -164,44 +186,49 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
 	connectSocket: () => {
 		const { user } = get();
-		if (!user || get().socket?.connected) return;
+		if (!user) return;
 
-		const token = Cookies.get("accessToken");
+		// Reuse a healthy socket; replace a dead one instead of leaking it.
+		const existing = get().socket;
+		if (existing) {
+			if (existing.connected) return;
+			existing.removeAllListeners();
+			existing.disconnect();
+		}
 
 		const socket = io(BASE_URL, {
 			withCredentials: true,
-			auth: {
-				token: token,
-			},
+			// Read the token at every handshake/reconnect attempt, so a token
+			// refreshed by the Axios interceptor is picked up automatically.
+			auth: (cb) => cb({ token: getAccessToken() ?? "" }),
 			transports: ["websocket", "polling"],
 		});
 
-		socket.on("connect", () => {
-			console.log("Socket connected successfully with ID:", socket.id);
-			useChatStore.getState().initGlobalSubscriptions();
-		});
-
-		// Handle Reconnection Auth Errors with Socket
+		// Re-authenticate with a fresh access token before reconnecting.
 		socket.on("connect_error", async (err) => {
 			if (
 				err.message === "Unauthorized - Authentication failed" ||
 				err.message === "Unauthorized - No Token Provided"
 			) {
-				console.log(
-					"Socket auth failed, attempting to refresh token via axios...",
-				);
-
 				socket.disconnect();
 
 				try {
-					await axiosInstance.get("/auth/refresh");
-
+					// POST /auth/refresh rotates the httpOnly refresh cookie.
+					const { accessToken } = await authApi.refresh();
+					setAccessToken(accessToken);
+					// The dynamic auth callback reads the new token on connect.
 					socket.connect();
-				} catch {
-					const { logout } = get();
-
-					console.log("Session expired, redirecting to login.");
-					logout();
+				} catch (error) {
+					const status = getErrorStatus(error);
+					if (status === 401 || status === 403) {
+						const { logout } = get();
+						void logout();
+					} else {
+						console.error(
+							"Socket re-authentication failed:",
+							(error as ErrorResponse)?.message ?? error,
+						);
+					}
 				}
 			} else {
 				console.error("Socket connection error:", err.message);
@@ -218,9 +245,10 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
 	disconnectSocket: () => {
 		const { socket } = get();
-		if (socket?.connected) {
+		if (socket) {
+			socket.removeAllListeners();
 			socket.disconnect();
-			set({ socket: null });
 		}
+		set({ socket: null, onlineUsers: [] });
 	},
 }));

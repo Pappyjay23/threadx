@@ -1,17 +1,20 @@
 import { authApi } from "@/api/auth";
 import LazyImage from "@/components/chat/LazyImage";
+import ServerStatusNote from "@/components/shared/ServerStatusNote";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import {
 	resetPasswordSchema,
 	type ResetPasswordFormData,
 } from "@/schemas/authSchema";
+import { useServerStatus, waitForServer } from "@/store/useServerStatus";
 import type { ErrorResponse } from "@/types/auth";
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 const ResetPasswordPage: React.FC = () => {
+	const apiStatus = useServerStatus((state) => state.status);
 	const [searchParams] = useSearchParams();
 	const token = searchParams.get("token") || "";
 	const navigate = useNavigate();
@@ -81,6 +84,13 @@ const ResetPasswordPage: React.FC = () => {
 
 		try {
 			setLoading(true);
+			const ready = await waitForServer();
+			if (!ready) {
+				toast.error(
+					"The demo server didn't wake up in time. Please try again.",
+				);
+				return;
+			}
 			await authApi.resetPassword(
 				token,
 				formData.newPassword,
@@ -131,9 +141,11 @@ const ResetPasswordPage: React.FC = () => {
 					<p className='text-sm text-red-400 mb-6'>{errors.token}</p>
 				) : (
 					<p className='text-sm text-zinc-300 leading-relaxed mb-6'>
-						Choose a strong password with at least 6 characters.
+						Choose a strong password with at least 8 characters.
 					</p>
 				)}
+
+				<ServerStatusNote className='mb-5' />
 
 				<form onSubmit={handleSubmit} className='space-y-5'>
 					<div className='space-y-1.5'>
@@ -182,7 +194,11 @@ const ResetPasswordPage: React.FC = () => {
 						type='submit'
 						disabled={loading || !!errors.token}
 						className='w-full'>
-						{loading ? "Resetting password..." : "Reset password"}
+						{loading
+							? apiStatus === "ready"
+								? "Resetting password..."
+								: "Waking server..."
+							: "Reset password"}
 					</Button>
 				</form>
 			</div>

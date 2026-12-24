@@ -264,6 +264,7 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 					</div>
 					<button
 						type='button'
+						aria-label='Cancel reply'
 						onClick={() => setReplyingTo(null)}
 						className='text-foreground/40 hover:text-white transition-colors cursor-pointer p-1'>
 						<IoCloseOutline className='text-lg' />
@@ -280,6 +281,7 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 						/>
 						<button
 							type='button'
+							aria-label='Remove image attachment'
 							onClick={removeImage}
 							className='absolute -top-1.5 -right-1.5 h-4.5 w-4.5 rounded-full bg-background border border-primary/30 flex items-center justify-center text-foreground/60 hover:text-white transition-colors cursor-pointer'>
 							<IoCloseOutline className='text-sm' />
@@ -294,6 +296,7 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 					ref={fileInputRef}
 					onChange={handleFileChange}
 					accept='image/*'
+					aria-label='Upload image'
 					className='hidden'
 				/>
 
@@ -335,6 +338,7 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 							ref={textareaRef}
 							value={text}
 							placeholder='Type your message here...'
+							aria-label='Message'
 							className='pr-4'
 							onChange={(e) => {
 								setText(e.target.value);

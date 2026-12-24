@@ -9,9 +9,6 @@ export const transporter = nodemailer.createTransport({
 		user: ENV.NODEMAILER_EMAIL_FROM,
 		pass: ENV.NODEMAILER_EMAIL_PASS,
 	},
-	tls: {
-		rejectUnauthorized: false, // Helps with some local network issues
-	},
 });
 
 export const sender = {
