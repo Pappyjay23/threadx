@@ -513,7 +513,11 @@ export const resetPassword = async (req: Request, res: Response) => {
 		res.clearCookie("refreshToken", clearOptions(getRefreshCookieOptions()));
 
 		try {
-			await sendPasswordResetConfirmationEmail(user.email, user.firstName);
+			await sendPasswordResetConfirmationEmail(
+				user.email,
+				user.firstName,
+				ENV.CLIENT_URL || "",
+			);
 		} catch (error) {
 			logger.error({ err: error }, "Error sending password reset confirmation email");
 		}
