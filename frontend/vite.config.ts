@@ -73,6 +73,8 @@ export default defineConfig({
 
 			injectManifest: {
 				globPatterns: ["**/*.{js,css,html,svg,png,ico}"],
+				// Social-card image is only for link unfurlers, not the app shell.
+				globIgnores: ["**/og-image.png"],
 			},
 
 			devOptions: {

@@ -139,7 +139,7 @@ flowchart LR
 - **Chat Deletion (soft-delete)** – deleting a direct chat sets a per-user `hidden` flag; the conversation reappears automatically when a new message arrives. Group deletion (admin only) is a hard delete that purges messages and Cloudinary assets.
 - **Profile Management** – upload a profile picture via signed Cloudinary upload.
 - **Sound Notifications** – toggleable in-app sound on incoming messages.
-- **PWA** – installable with an app-shell precache and navigation fallback via `vite-plugin-pwa` / Workbox, manifest metadata (id/scope/categories/shortcuts) and iOS meta tags.
+- **PWA & social sharing** – installable with an app-shell precache and navigation fallback via `vite-plugin-pwa` / Workbox, manifest metadata (id/scope/categories/shortcuts) and iOS meta tags; Open Graph/Twitter cards include a branded 1200×630 `og-image.png` (real Product Launch UI + live-demo callout) so shared links render a rich preview.
 - **Resilient, accessible UI** – a top-level error boundary turns unexpected render errors into a recoverable reload screen; chat/contact rows are keyboard operable, icon buttons carry accessible names, the delete confirmation dialog and image lightbox expose `role="dialog"` / `aria-modal` with Escape-to-close, focus moves to and returns from the lightbox, and live regions announce page loading and incoming messages.
 - **Operations-ready API** – structured Pino JSON logs (`LOG_LEVEL`, silent under tests) with redacted credentials and an echoed `x-request-id`; `/health` liveness and `/ready` MongoDB ping (503 when disconnected); graceful `SIGTERM`/`SIGINT` shutdown; non-root Docker image with healthcheck; `docker compose up` boots MongoDB + seeded API locally.
 - **Security** – Arcjet shield, bot detection, and per-IP sliding-window rate limiting on auth routes (10 req/min) and general API routes (100 req/min); production origin validation on mutating requests; Zod validation on every message/group/auth route; participant checks on read/pin and every conversation endpoint; passwords of 8+ characters; JSON 404s and malformed-body handling; Cloudinary upload signatures scoped to folder, format list and a server-chosen random `public_id`; startup env validation with fail-fast errors; generic 5xx responses that never leak internals.
@@ -390,6 +390,8 @@ npm run test:e2e
 ```
 
 **Screenshots:** `cd frontend && npm run screenshots` boots the same seeded stack and writes `docs/screenshots/{landing,login,dashboard,group-chat}.png` for the README.
+
+**Open Graph image:** `cd frontend && npm run og:image` regenerates `frontend/public/og-image.png` (1200×630) from the logo and `docs/screenshots/group-chat.png` using Playwright. The `index.html` metadata points social scrapers at `https://threadx-vp.vercel.app/og-image.png` with absolute URLs, dimensions, alt text and Twitter card tags.
 
 **Email previews:** `cd backend && npm run email:preview` renders the welcome, password-reset and password-updated templates with sample data into `backend/email-previews/` (`.html` + `.txt`, gitignored) for local visual review. Set `PREVIEW_CLIENT_URL` to preview a different origin.
 
