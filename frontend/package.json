@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "screenshots": "cross-env CAPTURE_SCREENSHOTS=1 playwright test e2e/screenshots.spec.ts",
-    "og:image": "node scripts/generate-og-image.mjs"
+    "og:image": "node scripts/generate-og-image.mjs",
+    "check:og": "node scripts/check-og.mjs"
   },
   "dependencies": {
     "@react-oauth/google": "^0.13.5",
