@@ -55,12 +55,12 @@ const ConversationList = ({
 
 	const [menuData, setMenuData] = useState<{
 		chat: Chat;
-		top: number;
-		left: number;
+		point?: { x: number; y: number };
 	} | null>(null);
+	const menuAnchorRef = useRef<HTMLElement | null>(null);
 	const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const isLongPressActive = useRef(false);
-	const longPressTarget = useRef<Chat | null>(null);
+	const longPressTriggeredRef = useRef(false);
+	const suppressClickUntilRef = useRef(0);
 
 	const { onlineUsers, user } = useAuthStore();
 	const setSelectedChat = useChatStore((state) => state.setSelectedChat);
@@ -94,16 +94,13 @@ const ConversationList = ({
 			)
 		: sortedChats;
 
-	const openMenu = (chat: Chat, x: number, y: number) => {
-		const menuWidth = 176;
-		const menuHeight = 120;
-		const left = Math.min(x, window.innerWidth - menuWidth - 8);
-		const top = Math.min(y, window.innerHeight - menuHeight - 8);
-
-		setMenuData({ chat, top, left });
+	const openMenuAtPoint = (chat: Chat, x: number, y: number) => {
+		menuAnchorRef.current = null;
+		setMenuData({ chat, point: { x, y } });
 	};
 
 	const closeMenu = () => {
+		menuAnchorRef.current = null;
 		setMenuData(null);
 	};
 
@@ -116,34 +113,45 @@ const ConversationList = ({
 			return;
 		}
 
-		const rect = e.currentTarget.getBoundingClientRect();
-		openMenu(chat, rect.left, rect.bottom + 4);
+		menuAnchorRef.current = e.currentTarget as HTMLElement;
+		setMenuData({ chat });
 	};
 
 	const handleTouchStart = (e: React.TouchEvent, chat: Chat) => {
-		isLongPressActive.current = false;
-		longPressTarget.current = chat;
+		longPressTriggeredRef.current = false;
 		if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
 
 		const touch = e.touches[0];
 		longPressTimerRef.current = setTimeout(() => {
-			isLongPressActive.current = true;
-			openMenu(chat, touch.clientX, touch.clientY);
+			longPressTimerRef.current = null;
+			longPressTriggeredRef.current = true;
+			suppressClickUntilRef.current = Date.now() + 600;
+			openMenuAtPoint(chat, touch.clientX, touch.clientY);
 		}, LONG_PRESS_MS);
 	};
 
 	const handleTouchEnd = () => {
-		if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+		if (longPressTimerRef.current) {
+			clearTimeout(longPressTimerRef.current);
+			longPressTimerRef.current = null;
+		}
+		if (longPressTriggeredRef.current) {
+			longPressTriggeredRef.current = false;
+			suppressClickUntilRef.current = Date.now() + 600;
+		}
 	};
 
 	const handleTouchMove = () => {
 		// Cancel long press if user scrolls
-		if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+		if (longPressTimerRef.current) {
+			clearTimeout(longPressTimerRef.current);
+			longPressTimerRef.current = null;
+		}
 	};
 
 	const handleChatClick = (chat: Chat) => {
-		if (isLongPressActive.current) {
-			isLongPressActive.current = false;
+		if (Date.now() < suppressClickUntilRef.current) {
+			suppressClickUntilRef.current = 0;
 			return;
 		}
 		onSelectChat(chat.id);
@@ -231,7 +239,11 @@ const ConversationList = ({
 								key={chat.id}
 								role='button'
 								tabIndex={0}
-								aria-label={`Open chat with ${chat.name}`}
+								aria-label={`Open chat with ${chat.name}${
+									chat.unread > 0
+										? `, ${chat.unread} unread ${chat.unread === 1 ? "message" : "messages"}`
+										: ""
+								}`}
 								aria-current={isActive ? "true" : undefined}
 								onKeyDown={(e) => {
 									if (e.key === "Enter" || e.key === " ") {
@@ -243,10 +255,11 @@ const ConversationList = ({
 								onMouseEnter={() => prefetchMessages(chat.id)}
 								onTouchStart={(e) => handleTouchStart(e, chat)}
 								onTouchEnd={handleTouchEnd}
+								onTouchCancel={handleTouchEnd}
 								onTouchMove={handleTouchMove}
 								onContextMenu={(e) => {
 									e.preventDefault();
-									openMenu(chat, e.clientX, e.clientY);
+									openMenuAtPoint(chat, e.clientX, e.clientY);
 								}}
 								className={`group flex items-center gap-3 p-3 rounded-md cursor-pointer transition-all duration-150 relative ${
 									isActive
@@ -289,8 +302,11 @@ const ConversationList = ({
 									</div>
 
 									{chat.unread > 0 && (
-										<span className='h-5 min-w-5 px-1 flex items-center justify-center bg-[#7556d3] text-white text-[10px] font-bold rounded-full shrink-0'>
-											{chat.unread}
+										<span
+											title={`${chat.unread} unread ${chat.unread === 1 ? "message" : "messages"}`}
+											aria-label={`${chat.unread} unread ${chat.unread === 1 ? "message" : "messages"}`}
+											className='h-5 min-w-5 px-1 flex items-center justify-center bg-[#7556d3] text-white text-[10px] font-bold rounded-full shrink-0'>
+											{chat.unread > 99 ? "99+" : chat.unread}
 										</span>
 									)}
 
@@ -330,10 +346,13 @@ const ConversationList = ({
 			{menuData && (
 				<ConversationMenu
 					chatId={menuData.chat.id}
+					chatName={menuData.chat.name}
 					isPinned={menuData.chat.isPinned}
 					hasUnread={menuData.chat.unread > 0}
 					isGroup={menuData.chat.type === "group"}
-					position={{ top: menuData.top, left: menuData.left }}
+					open
+					anchorRef={menuAnchorRef}
+					anchorPoint={menuData.point ?? null}
 					onClose={closeMenu}
 					onPinToggle={(chatId) => togglePin.mutate(chatId)}
 					onMarkRead={(chatId) => markAsRead.mutate(chatId)}

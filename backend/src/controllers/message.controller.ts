@@ -22,6 +22,7 @@ import { escapeRegex, isObjectIdString } from "../utils/validation.utils.js";
 import {
 	addMembersSchema,
 	createGroupSchema,
+	editMessageSchema,
 	removeMemberSchema,
 	sendMessageSchema,
 	updateGroupSchema,
@@ -625,27 +626,41 @@ export const markAsRead = async (req: AuthRequest, res: Response) => {
 	try {
 		const loggedInUserId = req.user?.id;
 		const rawConversationId = req.params.id;
-		const conversationId =
+		const requestedId =
 			typeof rawConversationId === "string"
 				? rawConversationId
 				: rawConversationId?.[0];
 
 		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
-		if (!conversationId)
+		if (!requestedId)
 			return sendErrorResponse(res, 400, "Conversation id not provided");
-		if (!isObjectIdString(conversationId))
+		if (!isObjectIdString(requestedId))
 			return sendErrorResponse(res, 400, "Invalid conversation id");
 
-		const conversation = await Conversation.findById(conversationId).select(
+		let conversation = await Conversation.findById(requestedId).select(
 			"participants",
 		);
+
+		// Contact-start chats are keyed by the partner's user id before a real
+		// conversation is resolved; accept that id and map it to the direct chat.
+		if (!conversation && requestedId !== loggedInUserId) {
+			const participants = [loggedInUserId, requestedId]
+				.sort()
+				.map((id) => new mongoose.Types.ObjectId(id));
+			conversation = await Conversation.findOne({
+				participants,
+				$or: [{ type: "direct" }, { type: { $exists: false } }],
+			}).select("participants");
+		}
+
 		if (!conversation)
 			return sendErrorResponse(res, 404, "Conversation not found");
 		if (
 			!conversation.participants.some((p) => p.toString() === loggedInUserId)
 		) {
-			return sendErrorResponse(res, 403, "Forbidden — not a participant");
+			return sendErrorResponse(res, 403, "Forbidden - not a participant");
 		}
+		const conversationId = conversation._id.toString();
 
 		const readAt = new Date();
 		const updatedConversation = await Conversation.findByIdAndUpdate(
@@ -861,6 +876,13 @@ export const addMembers = async (req: AuthRequest, res: Response) => {
 			...group.participants,
 			...newIds.map((participantId) => new mongoose.Types.ObjectId(participantId)),
 		];
+		// New members shouldn't inherit historical messages as unread if a
+		// later deletion triggers unread reconciliation.
+		const joinedAt = new Date();
+		for (const participantId of newIds) {
+			group.lastReadAt.set(participantId, joinedAt);
+			group.unreadCount.set(participantId, 0);
+		}
 		await group.save();
 
 		emitToUsers(
@@ -1071,6 +1093,90 @@ export const deleteDirectChat = async (req: AuthRequest, res: Response) => {
 
 export const uploadGroupAvatarSignature = (_req: AuthRequest, res: Response) => {
 	res.json(createUploadSignature(CLOUDINARY_FOLDERS.groupAvatars));
+};
+
+export const editMessage = async (req: AuthRequest, res: Response) => {
+	try {
+		const loggedInUserId = req.user?.id;
+		if (!loggedInUserId) return sendErrorResponse(res, 401, "Unauthorized");
+
+		const rawMessageId = req.params.messageId;
+		const messageId =
+			typeof rawMessageId === "string" ? rawMessageId : rawMessageId?.[0];
+		if (!messageId)
+			return sendErrorResponse(res, 400, "Message id not provided");
+		if (!isObjectIdString(messageId)) {
+			return sendErrorResponse(res, 400, "Invalid message id");
+		}
+
+		const parsed = editMessageSchema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return sendErrorResponse(
+				res,
+				400,
+				parsed.error.issues[0]?.message ?? "Invalid message payload",
+			);
+		}
+
+		const message = await Message.findById(messageId);
+		if (!message) return sendErrorResponse(res, 404, "Message not found");
+		if (message.senderId.toString() !== loggedInUserId) {
+			return sendErrorResponse(
+				res,
+				403,
+				"Forbidden - you can only edit your own messages",
+			);
+		}
+		// v1 scope: only messages that already contain text/captions are editable.
+		if (!message.text?.trim()) {
+			return sendErrorResponse(
+				res,
+				400,
+				"Only messages with text can be edited",
+			);
+		}
+
+		message.text = parsed.data.text;
+		message.editedAt = new Date();
+		await message.save();
+
+		const populatedMessage = await Message.findById(message._id)
+			.populate("senderId", "firstName lastName picture")
+			.populate({
+				path: "replyTo",
+				populate: { path: "senderId", select: "firstName lastName" },
+			});
+		if (!populatedMessage) throw new Error("Failed to fetch updated message");
+
+		const conversationId = message.conversationId.toString();
+		const conversation = await Conversation.findById(conversationId).select(
+			"participants",
+		);
+		const participantIds = conversation
+			? conversation.participants.map((p) => p.toString())
+			: [
+					loggedInUserId,
+					...(message.receiverId ? [message.receiverId.toString()] : []),
+				];
+
+		emitToUsers(participantIds, "messageEdited", {
+			messageId: message._id.toString(),
+			conversationId,
+			text: message.text,
+			editedAt: message.editedAt.toISOString(),
+		});
+		emitToUsers(participantIds, "chatsChanged", {});
+
+		sendSuccessResponse(
+			res,
+			200,
+			"Message updated successfully",
+			populatedMessage,
+		);
+	} catch (error) {
+		logger.error({ err: error }, "Error in editMessage");
+		sendErrorResponse(res, 500, "Error editing message");
+	}
 };
 
 export const deleteMessage = async (req: AuthRequest, res: Response) => {

@@ -1,5 +1,7 @@
-import { useEffect, useRef } from "react";
 import { FiSearch, FiX } from "react-icons/fi";
+import BottomSheet from "@/components/ui/BottomSheet";
+import FloatingMenu from "@/components/ui/FloatingMenu";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 interface ChatContextMenuProps {
 	position: { top: number; left: number } | null;
@@ -8,59 +10,29 @@ interface ChatContextMenuProps {
 	onClose: () => void;
 }
 
+const actionClass =
+	"w-full flex items-center gap-3 px-3.5 py-3 md:py-2.5 text-xs transition-all duration-200 cursor-pointer";
+
 const ChatContextMenu = ({
 	position,
 	onSearchMessages,
 	onCloseChat,
 	onClose,
 }: ChatContextMenuProps) => {
-	const ref = useRef<HTMLDivElement>(null);
+	const isMobileViewport = useMediaQuery("(max-width: 767px)");
+	const open = Boolean(position);
 
-	useEffect(() => {
-		if (!position) return;
+	if (!open) return null;
 
-		const handleClickOutside = (e: MouseEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node)) {
-				onClose();
-			}
-		};
-
-		const handleKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") onClose();
-		};
-
-		// Use setTimeout to avoid immediate closing on the same right-click event
-		const timeoutId = setTimeout(() => {
-			document.addEventListener("mousedown", handleClickOutside);
-			document.addEventListener("keydown", handleKeyDown);
-		}, 100);
-
-		return () => {
-			clearTimeout(timeoutId);
-			document.removeEventListener("mousedown", handleClickOutside);
-			document.removeEventListener("keydown", handleKeyDown);
-		};
-	}, [position, onClose]);
-
-	if (!position) return null;
-
-	return (
-		<div
-			ref={ref}
-			style={{
-				position: "fixed",
-				top: position.top,
-				left: position.left,
-				zIndex: 9999,
-			}}
-			className='min-w-44 bg-secondary border border-primary/20 rounded-lg shadow-lg shadow-black/40 backdrop-blur-sm overflow-hidden py-1'
-			>
+	const actions = (
+		<div className='py-1'>
 			<button
+				type='button'
 				onClick={() => {
 					onSearchMessages();
 					onClose();
 				}}
-				className='w-full flex items-center gap-2.5 px-3 py-2 text-xs text-foreground/70 hover:text-white hover:bg-primary/10 transition-all duration-200 cursor-pointer'>
+				className={`${actionClass} text-foreground/70 hover:text-white hover:bg-primary/10`}>
 				<FiSearch className='h-3.5 w-3.5 shrink-0' />
 				Search messages
 			</button>
@@ -68,15 +40,40 @@ const ChatContextMenu = ({
 			<div className='h-px bg-primary/10 mx-2 my-1' />
 
 			<button
+				type='button'
 				onClick={() => {
 					onCloseChat();
 					onClose();
 				}}
-				className='w-full flex items-center gap-2.5 px-3 py-2 text-xs text-red-400/80 hover:text-red-400 hover:bg-red-400/5 transition-all duration-200 cursor-pointer'>
+				className={`${actionClass} text-red-400/80 hover:text-red-400 hover:bg-red-400/5`}>
 				<FiX className='h-3.5 w-3.5 shrink-0' />
 				Close chat
 			</button>
 		</div>
+	);
+
+	if (isMobileViewport) {
+		return (
+			<BottomSheet
+				open={open}
+				onClose={onClose}
+				title='Chat actions'
+				ariaLabel='Chat actions'>
+				{actions}
+			</BottomSheet>
+		);
+	}
+
+	return (
+		<FloatingMenu
+			open={open}
+			anchorPoint={position ? { x: position.left, y: position.top } : null}
+			onClose={onClose}
+			width={192}
+			align='start'
+			ariaLabel='Chat actions'>
+			{actions}
+		</FloatingMenu>
 	);
 };
 

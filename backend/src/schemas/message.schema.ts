@@ -20,6 +20,14 @@ export const sendMessageSchema = z
 		path: ["text"],
 	});
 
+export const editMessageSchema = z.object({
+	text: z
+		.string()
+		.trim()
+		.min(1, "Message text is required")
+		.max(2000, "Message is too long"),
+});
+
 const groupNameSchema = z
 	.string()
 	.trim()

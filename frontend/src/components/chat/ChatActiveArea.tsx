@@ -9,6 +9,8 @@ import useChatStore from "@/store/useChatStore";
 import { useEffect, useRef, useState } from "react";
 import { FiArrowDown, FiMessageSquare, FiSearch, FiX } from "react-icons/fi";
 import { IoCloseOutline } from "react-icons/io5";
+import { toast } from "sonner";
+import { chatMatchesConversation } from "@/utils/chat";
 import EmptyState from "../shared/EmptyState";
 import ChatBubble from "./ChatBubble";
 import ChatInput from "./ChatInput";
@@ -28,20 +30,15 @@ interface ChatActiveAreaProps {
 
 const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 	const storedSelectedChat = useChatStore((state) => state.selectedChat);
+	const setReplyingTo = useChatStore((state) => state.setReplyingTo);
 	const { user, onlineUsers } = useAuthStore();
 
 	const { data: chats = [] } = useChatsQuery();
 	// Prefer the live chat-list entry (keeps group members/typing fresh) and
 	// fall back to the synthetic entry created when starting from a contact.
 	const selectedChat =
-		chats.find(
-			(chat) =>
-				chat.id === chatId ||
-				(chat.type === "direct" && chat.partnerId === chatId),
-		) ??
-		(storedSelectedChat &&
-		(storedSelectedChat.id === chatId ||
-			storedSelectedChat.partnerId === chatId)
+		chats.find((chat) => chatMatchesConversation(chat, chatId)) ??
+		(chatMatchesConversation(storedSelectedChat, chatId)
 			? storedSelectedChat
 			: null);
 
@@ -64,7 +61,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 		selectedChat?.partnerId &&
 		onlineUsers.includes(selectedChat.partnerId);
 
-	const activeChat = chats.find((c) => c.id === chatId);
+	const activeChat = chats.find((c) => chatMatchesConversation(c, chatId));
 	const isTyping = activeChat?.typing;
 
 	const [showProfile, setShowProfile] = useState(false);
@@ -75,14 +72,46 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 		left: number;
 	} | null>(null);
 	const [showScrollButton, setShowScrollButton] = useState(false);
-	const [hasInitialScrolled, setHasInitialScrolled] = useState(false);
+	// Keyed by chat id so cached chats never inherit the previous chat's scroll
+	// state when switching conversations.
+	const [initialScrolledChatId, setInitialScrolledChatId] = useState<
+		string | null
+	>(null);
+	const hasInitialScrolled = Boolean(chatId) && initialScrolledChatId === chatId;
+	const [isTabVisible, setIsTabVisible] = useState(
+		() =>
+			typeof document === "undefined" ||
+			document.visibilityState !== "hidden",
+	);
 
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	const messageEndRef = useRef<HTMLDivElement>(null);
 	const topSentinelRef = useRef<HTMLDivElement>(null);
-	const isInitialLoad = useRef(false);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const unreadDividerIndex = useRef<number | null>(null);
+	const jumpInProgressRef = useRef(false);
+	const workspaceLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+		null,
+	);
+	const workspaceTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+	useEffect(() => {
+		const handleVisibilityChange = () => {
+			setIsTabVisible(document.visibilityState !== "hidden");
+		};
+		document.addEventListener("visibilitychange", handleVisibilityChange);
+		return () =>
+			document.removeEventListener("visibilitychange", handleVisibilityChange);
+	}, []);
+
+	useEffect(
+		() => () => {
+			if (workspaceLongPressTimerRef.current) {
+				clearTimeout(workspaceLongPressTimerRef.current);
+			}
+		},
+		[],
+	);
 
 	// Calculate unread divider index (first unread message FROM THE OTHER PERSON)
 	useEffect(() => {
@@ -110,45 +139,59 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 
 		e.preventDefault();
 		e.stopPropagation();
-
-		const menuWidth = 176;
-		const menuHeight = 90;
-		const left = Math.min(e.clientX, window.innerWidth - menuWidth - 8);
-		const top = Math.min(e.clientY, window.innerHeight - menuHeight - 8);
-
-		setContextMenu({ top, left });
+		setContextMenu({ top: e.clientY, left: e.clientX });
 	};
 
-	// Context Menu Handler
-	useEffect(() => {
-		const closeMenu = () => {
-			setContextMenu(null);
-		};
+	const cancelWorkspaceLongPress = () => {
+		if (workspaceLongPressTimerRef.current) {
+			clearTimeout(workspaceLongPressTimerRef.current);
+			workspaceLongPressTimerRef.current = null;
+		}
+		workspaceTouchStartRef.current = null;
+	};
 
-		document.addEventListener("click", closeMenu);
-		document.addEventListener("contextmenu", closeMenu);
+	const handleWorkspaceTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+		const target = e.target as HTMLElement;
+		if (target.closest("[data-bubble='true']") || e.touches.length !== 1) {
+			return;
+		}
+		const touch = e.touches[0];
+		cancelWorkspaceLongPress();
+		workspaceTouchStartRef.current = { x: touch.clientX, y: touch.clientY };
+		workspaceLongPressTimerRef.current = setTimeout(() => {
+			workspaceLongPressTimerRef.current = null;
+			workspaceTouchStartRef.current = null;
+			setContextMenu({ top: touch.clientY, left: touch.clientX });
+		}, 500);
+	};
 
-		return () => {
-			document.removeEventListener("click", closeMenu);
-			document.removeEventListener("contextmenu", closeMenu);
-		};
-	}, []);
+	const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+		if (!workspaceTouchStartRef.current || e.touches.length !== 1) return;
+		const touch = e.touches[0];
+		const dx = touch.clientX - workspaceTouchStartRef.current.x;
+		const dy = touch.clientY - workspaceTouchStartRef.current.y;
+		if (Math.hypot(dx, dy) > 10) cancelWorkspaceLongPress();
+	};
 
 	useEffect(() => {
 		if (chatId) {
-			isInitialLoad.current = true;
-			setHasInitialScrolled(false);
+			setInitialScrolledChatId(null);
 			setShowProfile(false);
 			setIsSearchOpen(false);
 			setMessageSearch("");
 			setShowScrollButton(false);
+			setContextMenu(null);
+			setReplyingTo(null);
 		}
-	}, [chatId]);
+	}, [chatId, setReplyingTo]);
 
-	// Mark as read AFTER messages are loaded and scrolled
+	// Mark as read AFTER messages are loaded and scrolled, but only while the
+	// tab is visible. Background tabs keep unread counts honest until the user
+	// returns, which re-runs this effect.
 	useEffect(() => {
 		if (
 			chatId &&
+			isTabVisible &&
 			!isMessagesLoading &&
 			messages.length > 0 &&
 			hasInitialScrolled
@@ -160,6 +203,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 		}
 	}, [
 		chatId,
+		isTabVisible,
 		isMessagesLoading,
 		messages.length,
 		hasInitialScrolled,
@@ -206,10 +250,13 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 		}
 
 		// Initial load — wait for DOM to render
-		isInitialLoad.current = false;
+		const chatIdAtSchedule = chatId;
+		const timer = window.setTimeout(() => {
+			if (!container || scrollContainerRef.current !== container) return;
 
-		setTimeout(() => {
-			if (!container) return;
+			const markScrolled = () => {
+				if (chatIdAtSchedule) setInitialScrolledChatId(chatIdAtSchedule);
+			};
 
 			if (lastReadAt) {
 				let lastReadMessageIndex = -1;
@@ -235,7 +282,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 							behavior: "instant",
 							block: "start",
 						});
-						setHasInitialScrolled(true);
+						markScrolled();
 						return;
 					}
 				} else if (lastReadMessageIndex === -1) {
@@ -246,19 +293,63 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 					);
 					if (hasUnreadFromOther) {
 						container.scrollTop = 0;
-						setHasInitialScrolled(true);
+						markScrolled();
 						return;
 					}
 				}
 			}
 
 			scrollToBottom("instant");
-			setHasInitialScrolled(true);
+			markScrolled();
 		}, 100);
-		// Intentionally keyed only on the message list: re-running when read
-		// state or scroll flags change would re-snap the viewport mid-session.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [messages]);
+		return () => window.clearTimeout(timer);
+	}, [messages, chatId, hasInitialScrolled, lastReadAt, user?._id]);
+
+	const handleJumpToMessage = async (targetId: string) => {
+		if (jumpInProgressRef.current) return;
+		jumpInProgressRef.current = true;
+
+		const findAndScroll = () => {
+			const element = document.getElementById(`msg-${targetId}`);
+			if (!element) return false;
+			element.scrollIntoView({ behavior: "smooth", block: "center" });
+			element.classList.add("highlight-pulse");
+			window.setTimeout(() => element.classList.remove("highlight-pulse"), 2000);
+			return true;
+		};
+
+		try {
+			if (messageSearch.trim()) {
+				setMessageSearch("");
+				await new Promise<void>((resolve) =>
+					window.requestAnimationFrame(() => resolve()),
+				);
+				await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+			}
+			if (findAndScroll()) return;
+
+			let attempts = 0;
+			while (messagesHasMore && attempts < 10) {
+				attempts++;
+				try {
+					await loadMore();
+				} catch {
+					break;
+				}
+				await new Promise<void>((resolve) =>
+					window.requestAnimationFrame(() => resolve()),
+				);
+				await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+				if (findAndScroll()) return;
+			}
+
+			toast.info(
+				"That message isn't loaded yet. Scroll up to load older messages.",
+			);
+		} finally {
+			jumpInProgressRef.current = false;
+		}
+	};
 
 	// Load older messages when top sentinel is visible
 	useEffect(() => {
@@ -319,12 +410,12 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 	}
 
 	return (
-		<div className='flex-1 flex-col bg-workspace-noise h-full relative flex z-20'>
+		<div className='flex-1 min-w-0 flex-col bg-workspace-noise h-full relative flex z-20 overflow-hidden'>
 			<div className='border-b border-primary/10 backdrop-blur-md'>
 				<div className='p-4 flex items-center justify-between gap-3'>
 					<button
 						type='button'
-						className='flex items-center gap-3 cursor-pointer group shrink-0 text-left'
+						className='flex items-center gap-3 cursor-pointer group min-w-0 flex-1 text-left'
 						aria-label='Open conversation details'
 						onClick={() => setShowProfile(true)}>
 						<PresenceAvatar
@@ -333,8 +424,8 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 							src={selectedChat?.image}
 							name={selectedChat?.name}
 						/>
-						<div>
-							<p className='text-sm font-semibold text-white/90 group-hover:text-primary/90 transition-colors duration-300 mb-1 capitalize'>
+						<div className='min-w-0'>
+							<p className='text-sm font-semibold text-white/90 group-hover:text-primary/90 transition-colors duration-300 mb-1 capitalize truncate'>
 								{selectedChat?.name ??
 									(isDirect ? "ThreadX User" : "ThreadX Group")}
 							</p>
@@ -359,7 +450,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 						</div>
 					</button>
 
-					<div className='flex items-center gap-1 md:gap-2'>
+					<div className='flex items-center gap-1 md:gap-2 shrink-0'>
 						<button
 							type='button'
 							aria-label='Search messages'
@@ -422,6 +513,10 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 				role='log'
 				aria-label='Messages'
 				onContextMenu={handleWorkspaceContextMenu}
+				onTouchStart={handleWorkspaceTouchStart}
+				onTouchMove={handleWorkspaceTouchMove}
+				onTouchEnd={cancelWorkspaceLongPress}
+				onTouchCancel={cancelWorkspaceLongPress}
 				className='flex-1 overflow-y-auto p-4 space-y-1 relative'>
 				<div ref={topSentinelRef} className='py-1'>
 					{isLoadingMoreMessages && (
@@ -474,7 +569,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 											: (msg.senderId as PopulatedSender)?._id === user?._id
 									}
 									searchQuery={messageSearch}
-									isLastMessage={index === filteredMessages.length - 1}
+									onJumpToMessage={handleJumpToMessage}
 								/>
 							</div>
 						);

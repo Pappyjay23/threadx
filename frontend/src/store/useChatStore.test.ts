@@ -43,4 +43,23 @@ describe("chat UI store", () => {
 		expect(useChatStore.getState().activeChatId).toBeUndefined();
 		expect(useChatStore.getState().replyingTo).toBeNull();
 	});
+
+	it("clears the reply target when switching chats but keeps it on reselect", () => {
+		useChatStore.getState().setActiveChatId("chat-1");
+		useChatStore.getState().setReplyingTo({
+			_id: "message-1",
+			senderId: "user-1",
+			conversationId: "chat-1",
+			text: "Original",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-01T00:00:00.000Z",
+		});
+
+		useChatStore.getState().setActiveChatId("chat-1");
+		expect(useChatStore.getState().replyingTo?._id).toBe("message-1");
+
+		useChatStore.getState().setActiveChatId("chat-2");
+		expect(useChatStore.getState().activeChatId).toBe("chat-2");
+		expect(useChatStore.getState().replyingTo).toBeNull();
+	});
 });

@@ -1,144 +1,187 @@
 import { useEffect, useRef, useState } from "react";
 import { BsThreeDotsVertical } from "react-icons/bs";
-import { IoCheckmark, IoCopyOutline, IoTrashOutline } from "react-icons/io5";
+import {
+	IoCheckmark,
+	IoCopyOutline,
+	IoTrashOutline,
+} from "react-icons/io5";
+import { FiCornerUpLeft, FiEdit2 } from "react-icons/fi";
 import { toast } from "sonner";
-import { FiCornerUpLeft } from "react-icons/fi";
+import BottomSheet from "@/components/ui/BottomSheet";
+import FloatingMenu from "@/components/ui/FloatingMenu";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 
 interface MessageDropdownProps {
 	message?: string;
 	isSelf: boolean;
 	onDelete: () => void;
 	onReply: () => void;
-	isLastMessage: boolean;
-	hasImage: boolean;
+	onEdit: () => void;
+	canEdit: boolean;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	disabled?: boolean;
 }
+
+const actionClass =
+	"w-full flex items-center gap-3 px-3.5 py-3 md:py-2.5 text-xs transition-colors cursor-pointer text-left disabled:opacity-50 disabled:cursor-default";
 
 const MessageDropdown = ({
 	message,
 	isSelf,
 	onDelete,
 	onReply,
-	isLastMessage,
-	hasImage,
+	onEdit,
+	canEdit,
+	open,
+	onOpenChange,
+	disabled = false,
 }: MessageDropdownProps) => {
-	const [isOpen, setIsOpen] = useState(false);
+	const isMobileViewport = useMediaQuery("(max-width: 767px)");
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [copied, setCopied] = useState(false);
-	const dropdownRef = useRef<HTMLDivElement>(null);
+
+	const close = () => onOpenChange(false);
+
+	useEffect(() => {
+		if (open) return;
+		setCopied(false);
+		if (copyTimerRef.current) {
+			clearTimeout(copyTimerRef.current);
+			copyTimerRef.current = null;
+		}
+	}, [open]);
+
+	useEffect(
+		() => () => {
+			if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+		},
+		[],
+	);
 
 	const handleCopy = async () => {
 		if (!message) return;
 		try {
 			await navigator.clipboard.writeText(message);
 			setCopied(true);
-
-			setTimeout(() => {
+			if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+			copyTimerRef.current = setTimeout(() => {
 				setCopied(false);
-				setIsOpen(false);
+				onOpenChange(false);
 			}, 1500);
 		} catch {
 			toast.error("Failed to copy message");
 		}
 	};
 
-	const handleDelete = () => {
-		setIsOpen(false);
-		onDelete();
-	};
-
 	const handleReply = () => {
-		setIsOpen(false);
+		close();
 		onReply();
 	};
 
-	useEffect(() => {
-		if (!isOpen) return;
+	const handleEdit = () => {
+		close();
+		onEdit();
+	};
 
-		// Handle both click and touch interactions outside
-		const handleClickOutside = (e: Event) => {
-			if (
-				dropdownRef.current &&
-				!dropdownRef.current.contains(e.target as Node)
-			) {
-				setIsOpen(false);
-			}
-		};
+	const handleDelete = () => {
+		close();
+		onDelete();
+	};
 
-		const handleEscape = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setIsOpen(false);
-		};
-
-		document.addEventListener("mousedown", handleClickOutside);
-		document.addEventListener("touchstart", handleClickOutside);
-		document.addEventListener("keydown", handleEscape);
-
-		return () => {
-			document.removeEventListener("mousedown", handleClickOutside);
-			document.removeEventListener("touchstart", handleClickOutside);
-			document.removeEventListener("keydown", handleEscape);
-		};
-	}, [isOpen]);
-
-	useEffect(() => {
-		if (!isOpen) {
-			setCopied(false);
-		}
-	}, [isOpen]);
-
-	return (
-		<div ref={dropdownRef} className='relative top-5'>
-			{/* Trigger button: Always visible on mobile, hovers on desktop */}
+	const actions = (
+		<div className='py-1'>
 			<button
-				onClick={() => setIsOpen(!isOpen)}
-				className='opacity-100 lg:opacity-0 lg:group-hover:opacity-100 p-1.5 rounded-full text-white/40 hover:text-white/70 hover:bg-white/5 transition-all duration-150 cursor-pointer'
-				aria-label='Message options'>
-				<BsThreeDotsVertical className='text-sm' />
+				type='button'
+				onClick={handleReply}
+				className={`${actionClass} text-white/70 hover:text-white hover:bg-white/5`}>
+				<FiCornerUpLeft className='text-sm shrink-0' />
+				Reply
 			</button>
 
-			{/* Dropdown */}
-			{isOpen && (
-				<div
-					className={`absolute bg-secondary border border-primary/20 rounded-md shadow-xl py-1 min-w-35 z-10 animate-scale-in	${isLastMessage ? (hasImage ? "top-full mt-1" : "bottom-full mb-1") : "top-full mt-1"}	${isSelf ? (isLastMessage ? "right-full md:right-0" : "right-0") : "left-0"}`}>
-					<button
-						onClick={handleReply}
-						className='w-full flex items-center gap-2 px-3 py-2 text-xs text-white/70 hover:text-white hover:bg-white/5 transition-colors cursor-pointer text-left'>
-						<FiCornerUpLeft className='text-sm' />
-						Reply
-					</button>
+			{canEdit && (
+				<button
+					type='button'
+					onClick={handleEdit}
+					className={`${actionClass} text-white/70 hover:text-white hover:bg-white/5`}>
+					<FiEdit2 className='text-sm shrink-0' />
+					Edit
+				</button>
+			)}
 
-					{message && (
-						<button
-							onClick={handleCopy}
-							disabled={copied}
-							className={`w-full flex items-center gap-2 px-3 py-2 text-xs transition-colors text-left ${
-								copied
-									? "text-green-400 cursor-default"
-									: "text-white/70 hover:text-white hover:bg-white/5 cursor-pointer"
-							}`}>
-							{copied ? (
-								<>
-									<IoCheckmark className='text-sm' />
-									Copied
-								</>
-							) : (
-								<>
-									<IoCopyOutline className='text-sm' />
-									Copy
-								</>
-							)}
-						</button>
+			{message && (
+				<button
+					type='button'
+					onClick={handleCopy}
+					disabled={copied}
+					className={`${actionClass} ${
+						copied
+							? "text-green-400 cursor-default"
+							: "text-white/70 hover:text-white hover:bg-white/5"
+					}`}>
+					{copied ? (
+						<>
+							<IoCheckmark className='text-sm shrink-0' />
+							Copied
+						</>
+					) : (
+						<>
+							<IoCopyOutline className='text-sm shrink-0' />
+							Copy
+						</>
 					)}
+				</button>
+			)}
 
-					{isSelf && (
-						<button
-							onClick={handleDelete}
-							className='w-full flex items-center gap-2 px-3 py-2 text-xs text-red-400 hover:text-red-300 hover:bg-white/5 transition-colors cursor-pointer text-left'>
-							<IoTrashOutline className='text-sm' />
-							Delete
-						</button>
-					)}
-				</div>
+			{isSelf && (
+				<button
+					type='button'
+					onClick={handleDelete}
+					className={`${actionClass} text-red-400 hover:text-red-300 hover:bg-white/5`}>
+					<IoTrashOutline className='text-sm shrink-0' />
+					Delete
+				</button>
 			)}
 		</div>
+	);
+
+	return (
+		<>
+			<div className='relative top-5 shrink-0'>
+				<button
+					ref={triggerRef}
+					type='button'
+					disabled={disabled}
+					onClick={() => onOpenChange(!open)}
+					aria-label='Message options'
+					aria-haspopup='menu'
+					aria-expanded={open}
+					className='opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-full text-white/40 hover:text-white/70 hover:bg-white/5 transition-all duration-150 cursor-pointer disabled:opacity-30'>
+					<BsThreeDotsVertical className='text-sm' />
+				</button>
+			</div>
+
+			{isMobileViewport ? (
+				<BottomSheet
+					open={open}
+					onClose={close}
+					title='Message actions'
+					ariaLabel='Message actions'>
+					{actions}
+				</BottomSheet>
+			) : (
+				<FloatingMenu
+					open={open}
+					anchorRef={triggerRef}
+					onClose={close}
+					width={176}
+					align={isSelf ? "end" : "start"}
+					ariaLabel='Message actions'>
+					{actions}
+				</FloatingMenu>
+			)}
+		</>
 	);
 };
 

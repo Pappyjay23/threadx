@@ -270,6 +270,24 @@ describe("direct messaging", () => {
 
 		expect(await Message.countDocuments()).toBe(1);
 		expect((await getChats(bob)).body.data[0].unread).toBe(1);
+		// The sender's own unread count is unaffected by their own messages.
+		expect((await getChats(alice)).body.data[0].unread).toBe(0);
+
+		// Bob reads the remaining message; deleting it afterwards leaves both at 0.
+		const conversationId = second.body.data.conversationId as string;
+		const read = await request(app)
+			.post(`/api/messages/${conversationId}/read`)
+			.set("Authorization", bob.auth);
+		expect(read.status).toBe(200);
+		expect((await getChats(bob)).body.data[0].unread).toBe(0);
+
+		const remaining = await Message.findOne();
+		const deleteRead = await request(app)
+			.delete(`/api/messages/${remaining!._id.toString()}`)
+			.set("Authorization", alice.auth);
+		expect(deleteRead.status).toBe(200);
+		expect((await getChats(bob)).body.data[0].unread).toBe(0);
+		expect((await getChats(alice)).body.data[0].unread).toBe(0);
 
 		const unknown = await request(app)
 			.delete(`/api/messages/${new mongoose.Types.ObjectId().toString()}`)
@@ -502,6 +520,86 @@ describe("authorization and input validation hardening", () => {
 		});
 		expect(validReply.status).toBe(201);
 		expect(validReply.body.data.replyTo.text).toBe("Another thread");
+	});
+
+	it("lets the sender edit text/captions and rejects invalid edits", async () => {
+		const alice = await createTestUser({ email: "alice@example.com" });
+		const bob = await createTestUser({ email: "bob@example.com" });
+		const bobId = bob.user._id.toString();
+
+		const sent = await sendMessage(alice, bobId, { text: "Original text" });
+		const messageId = sent.body.data._id as string;
+
+		const edit = await request(app)
+			.patch(`/api/messages/${messageId}`)
+			.set("Authorization", alice.auth)
+			.send({ text: "  Updated text  " });
+		expect(edit.status).toBe(200);
+		expect(edit.body.data.text).toBe("Updated text");
+		expect(edit.body.data.editedAt).toBeTruthy();
+
+		const stored = await Message.findById(messageId);
+		expect(stored?.text).toBe("Updated text");
+		expect(stored?.editedAt).toBeInstanceOf(Date);
+
+		const forbidden = await request(app)
+			.patch(`/api/messages/${messageId}`)
+			.set("Authorization", bob.auth)
+			.send({ text: "Hijacked" });
+		expect(forbidden.status).toBe(403);
+
+		const empty = await request(app)
+			.patch(`/api/messages/${messageId}`)
+			.set("Authorization", alice.auth)
+			.send({ text: "   " });
+		expect(empty.status).toBe(400);
+
+		const tooLong = await request(app)
+			.patch(`/api/messages/${messageId}`)
+			.set("Authorization", alice.auth)
+			.send({ text: "x".repeat(2001) });
+		expect(tooLong.status).toBe(400);
+
+		const imageOnly = await sendMessage(alice, bobId, {
+			image:
+				"https://res.cloudinary.com/test-cloud/image/upload/v1700000000/threadx/messages/pic.png",
+		});
+		const imageEdit = await request(app)
+			.patch(`/api/messages/${imageOnly.body.data._id as string}`)
+			.set("Authorization", alice.auth)
+			.send({ text: "Adding a caption is not supported yet" });
+		expect(imageEdit.status).toBe(400);
+
+		const invalidId = await request(app)
+			.patch("/api/messages/not-an-object-id")
+			.set("Authorization", alice.auth)
+			.send({ text: "Nope" });
+		expect(invalidId.status).toBe(400);
+
+		const unknownId = new mongoose.Types.ObjectId().toString();
+		const unknown = await request(app)
+			.patch(`/api/messages/${unknownId}`)
+			.set("Authorization", alice.auth)
+			.send({ text: "Nope" });
+		expect(unknown.status).toBe(404);
+	});
+
+	it("lets a contact-start read call use the partner user id", async () => {
+		const alice = await createTestUser({ email: "alice@example.com" });
+		const bob = await createTestUser({ email: "bob@example.com" });
+		const aliceId = alice.user._id.toString();
+
+		await sendMessage(alice, bob.user._id.toString(), { text: "Unread hello" });
+		const before = await getChats(bob);
+		expect(before.body.data[0].unread).toBe(1);
+
+		const readByPartnerId = await request(app)
+			.post(`/api/messages/${aliceId}/read`)
+			.set("Authorization", bob.auth);
+		expect(readByPartnerId.status).toBe(200);
+
+		const after = await getChats(bob);
+		expect(after.body.data[0].unread).toBe(0);
 	});
 
 	it("treats regex metacharacters in contact search literally", async () => {

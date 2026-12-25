@@ -27,7 +27,7 @@ const highlightSegment = (content: string, query: string): React.ReactNode => {
 
 const createComponents = (query: string): Components => ({
 	p: ({ children }) => (
-		<p className='whitespace-pre-wrap wrap-break-word leading-relaxed'>
+		<p className='whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed'>
 			{React.Children.map(children, (child) =>
 				typeof child === "string" ? highlightSegment(child, query) : child,
 			)}
@@ -59,7 +59,7 @@ const createComponents = (query: string): Components => ({
 		}
 		// Inline code
 		return (
-			<code className='bg-background text-foreground rounded px-1 py-0.5 font-mono text-[11px] select-text'>
+			<code className='bg-background text-foreground rounded px-1 py-0.5 font-mono text-[11px] select-text break-words [overflow-wrap:anywhere]'>
 				{typeof children === "string"
 					? highlightSegment(children, query)
 					: children}
