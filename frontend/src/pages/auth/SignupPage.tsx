@@ -13,7 +13,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 const SignupPage = () => {
 	const navigate = useNavigate();
-	const { signup, googleLogin } = useAuthStore();
+	const { signup } = useAuthStore();
 	const apiStatus = useServerStatus((state) => state.status);
 
 	const [formData, setFormData] = useState<SignupFormData>({
@@ -147,12 +147,7 @@ const SignupPage = () => {
 
 							{hasGoogleAuth && (
 								<>
-									<GoogleAuthButton
-										onCode={async (code) => {
-											await googleLogin(code);
-											navigate("/");
-										}}
-									/>
+									<GoogleAuthButton />
 
 									<div className='relative flex items-center my-6'>
 										<div className='grow border-t border-white/5'></div>

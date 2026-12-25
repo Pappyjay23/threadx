@@ -1,5 +1,7 @@
+import GoogleAuthCallbackPage from "@/pages/auth/GoogleAuthCallbackPage";
 import LoginPage from "@/pages/auth/LoginPage";
 import SignupPage from "@/pages/auth/SignupPage";
+import { GOOGLE_OAUTH_CALLBACK_PATH } from "@/config/google";
 import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
 import ResetPasswordPage from "@/pages/auth/ResetPasswordPage";
 import ErrorPage from "@/pages/error/ErrorPage";
@@ -63,6 +65,13 @@ export const routes: RouteConfig[] = [
 	// 	isPrivate: true,
 	// 	label: "Single Note",
 	// },
+
+	// Unguarded OAuth callback — must run before auth guards can redirect.
+	{
+		path: GOOGLE_OAUTH_CALLBACK_PATH,
+		element: <GoogleAuthCallbackPage />,
+		label: "Google Sign-In Callback",
+	},
 
 	// Error Route
 	{

@@ -15,7 +15,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 const LoginPage = () => {
 	const navigate = useNavigate();
-	const { login, googleLogin } = useAuthStore();
+	const { login } = useAuthStore();
 	const { startDemo, isStarting, label: demoLabel } = useDemoLogin();
 	const apiStatus = useServerStatus((state) => state.status);
 
@@ -164,12 +164,7 @@ const LoginPage = () => {
 										<div className='grow border-t border-white/5'></div>
 									</div>
 
-									<GoogleAuthButton
-										onCode={async (code) => {
-											await googleLogin(code);
-											navigate("/");
-										}}
-									/>
+									<GoogleAuthButton />
 								</>
 							)}
 

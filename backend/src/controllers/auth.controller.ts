@@ -5,6 +5,7 @@ import z from "zod";
 import { OAuth2Client } from "google-auth-library";
 import { ENV } from "../config/env.config.js";
 import { logger } from "../config/logger.config.js";
+import { isAllowedOrigin } from "../config/socket.config.js";
 import type { AuthRequest } from "../middlewares/auth.middleware.js";
 import RefreshToken from "../models/refreshToken.model.js";
 import User from "../models/user.model.js";
@@ -42,13 +43,32 @@ import {
 	isCloudinaryUrlForFolder,
 } from "../utils/cloudinary.utils.js";
 
-// The popup authorization-code flow (Google Identity Services) delivers the
-// code with the "postmessage" redirect convention.
 const googleClient = new OAuth2Client(
 	ENV.GOOGLE_CLIENT_ID,
 	ENV.GOOGLE_CLIENT_SECRET,
-	"postmessage",
 );
+
+const GOOGLE_CALLBACK_PATH = "/auth/google/callback";
+
+/**
+ * Google's redirect UX requires the token exchange to send the exact
+ * `redirect_uri` used in the authorization request. Derive it from the
+ * browser Origin (validated against our allowed origins) and fall back to
+ * CLIENT_URL for non-browser callers/tests.
+ */
+const getGoogleRedirectUri = (req: Request): string | null => {
+	const candidates = [req.headers.origin, ENV.CLIENT_URL];
+
+	for (const candidate of candidates) {
+		if (typeof candidate !== "string" || !candidate) continue;
+		const origin = candidate.replace(/\/+$/, "");
+		if (isAllowedOrigin(origin)) {
+			return `${origin}${GOOGLE_CALLBACK_PATH}`;
+		}
+	}
+
+	return null;
+};
 
 /**
  * A rotated refresh token replayed within this window is treated as a benign
@@ -202,12 +222,20 @@ export const googleAuth = async (req: Request, res: Response) => {
 			return sendErrorResponse(res, 503, "Google sign-in is not configured");
 		}
 
+		const redirectUri = getGoogleRedirectUri(req);
+		if (!redirectUri) {
+			return sendErrorResponse(res, 503, "Google sign-in is not configured");
+		}
+
 		// Exchange the single-use authorization code server-side (the client
 		// secret never reaches the browser), then verify the returned ID token
 		// against our client ID.
 		let payload;
 		try {
-			const { tokens } = await googleClient.getToken(validatedData.code);
+			const { tokens } = await googleClient.getToken({
+				code: validatedData.code,
+				redirect_uri: redirectUri,
+			});
 			if (!tokens.id_token) {
 				return sendErrorResponse(res, 401, "Google authentication failed");
 			}
