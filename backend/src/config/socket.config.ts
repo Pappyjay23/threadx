@@ -173,6 +173,11 @@ io.on("connection", (socket: AuthenticatedSocket) => {
 
 	if (cameOnline) {
 		broadcastOnlineUsers();
+	} else {
+		// A second tab/socket joining an already-online user still needs the
+		// current presence snapshot; otherwise its indicators stay blank until
+		// the next presence change.
+		socket.emit("getOnlineUsers", getOnlineUserIds());
 	}
 
 	socket.on("typing:start", ({ conversationId }: { conversationId?: string }) => {
