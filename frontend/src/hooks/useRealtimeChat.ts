@@ -5,6 +5,11 @@ import { chatKeys, type MessagesPage } from "@/hooks/useChatQueries";
 import { useAuthStore } from "@/store/useAuthStore";
 import useChatStore from "@/store/useChatStore";
 import type { Chat, Message } from "@/types/chat";
+import {
+	chatMatchesConversation,
+	isChatOpenForConversation,
+	resolveDirectPartnerId,
+} from "@/utils/chat";
 
 type MessagesData = InfiniteData<MessagesPage, string | undefined>;
 
@@ -15,8 +20,8 @@ const playNotificationSound = () => {
 	sound.play().catch(() => {});
 };
 
-const sameConversation = (chat: Chat, conversationId: string) =>
-	chat.id === conversationId || chat.partnerId === conversationId;
+const isTabVisible = () =>
+	typeof document === "undefined" || document.visibilityState !== "hidden";
 
 /**
  * Bridges Socket.IO events into the TanStack Query caches (and the tiny UI
@@ -91,7 +96,7 @@ export const useRealtimeChat = () => {
 		}) => {
 			patchChats((chats) =>
 				chats.map((chat) =>
-					chat.id === conversationId
+					chatMatchesConversation(chat, conversationId)
 						? {
 								...chat,
 								typing: isTyping,
@@ -110,14 +115,21 @@ export const useRealtimeChat = () => {
 			count: number;
 		}) => {
 			const { activeChatId, selectedChat } = useChatStore.getState();
+			const chats = queryClient.getQueryData<Chat[]>(chatKeys.chats) ?? [];
 			const isOpen =
-				selectedChat?.id === conversationId || activeChatId === conversationId;
-			patchChats((chats) =>
-				chats.map((chat) =>
-					sameConversation(chat, conversationId)
+				isTabVisible() &&
+				isChatOpenForConversation(
+					conversationId,
+					selectedChat,
+					activeChatId,
+					chats,
+				);
+			patchChats((current) =>
+				current.map((chat) =>
+					chatMatchesConversation(chat, conversationId)
 						? {
 								...chat,
-								// Don't flash a badge on the conversation currently being read.
+								// Don't flash a badge on the visible, currently-open conversation.
 								unread: isOpen && count > 0 ? chat.unread : count,
 							}
 						: chat,
@@ -137,48 +149,88 @@ export const useRealtimeChat = () => {
 			if (userId !== useAuthStore.getState().user?._id) return;
 			patchChats((chats) =>
 				chats.map((chat) =>
-					sameConversation(chat, conversationId)
+					chatMatchesConversation(chat, conversationId)
 						? { ...chat, unread: 0 }
 						: chat,
 				),
 			);
 		};
 
+		const patchMessageInAllCaches = (
+			messageId: string,
+			updater: (message: Message) => Message,
+		) => {
+			queryClient.setQueriesData<MessagesData>(
+				{ queryKey: ["messages"] },
+				(old) =>
+					old
+						? {
+								...old,
+								pages: old.pages.map((page) => ({
+									...page,
+									messages: page.messages.map((message) =>
+										message._id === messageId ? updater(message) : message,
+									),
+								})),
+							}
+						: old,
+			);
+		};
+
 		const handleMessageDeleted = ({
 			messageId,
-			conversationId,
 		}: {
 			messageId: string;
 			conversationId: string;
 		}) => {
-			const activeChatId = useChatStore.getState().activeChatId;
-			const keys = new Set([conversationId]);
-			if (activeChatId) keys.add(activeChatId);
-
-			for (const key of keys) {
-				queryClient.setQueryData<MessagesData>(
-					chatKeys.messages(key),
-					(old) =>
-						old
-							? {
-									...old,
-									pages: old.pages.map((page) => ({
-										...page,
-										messages: page.messages.filter((m) => m._id !== messageId),
-									})),
-								}
-							: old,
-				);
+			queryClient.setQueriesData<MessagesData>(
+				{ queryKey: ["messages"] },
+				(old) =>
+					old
+						? {
+								...old,
+								pages: old.pages.map((page) => ({
+									...page,
+									messages: page.messages.filter((m) => m._id !== messageId),
+								})),
+							}
+						: old,
+			);
+			const state = useChatStore.getState();
+			if (state.replyingTo?._id === messageId) {
+				state.setReplyingTo(null);
 			}
 			// Refresh previews in case the deleted message was the latest one.
+			void queryClient.invalidateQueries({ queryKey: chatKeys.chats });
+		};
+
+		const handleMessageEdited = ({
+			messageId,
+			text,
+			editedAt,
+		}: {
+			messageId: string;
+			conversationId: string;
+			text: string;
+			editedAt: string;
+		}) => {
+			patchMessageInAllCaches(messageId, (message) => ({
+				...message,
+				text,
+				editedAt,
+			}));
+			const state = useChatStore.getState();
+			if (state.replyingTo?._id === messageId) {
+				state.setReplyingTo({ ...state.replyingTo, text, editedAt });
+			}
 			void queryClient.invalidateQueries({ queryKey: chatKeys.chats });
 		};
 
 		const handleChatsChanged = async () => {
 			const { selectedChat } = useChatStore.getState();
 			const existedBefore = selectedChat
-				? (queryClient.getQueryData<Chat[]>(chatKeys.chats) ?? []).some(
-						(chat) => chat.id === selectedChat.id,
+				? (queryClient.getQueryData<Chat[]>(chatKeys.chats) ?? []).some((chat) =>
+						chatMatchesConversation(chat, selectedChat.id),
 					)
 				: false;
 
@@ -188,7 +240,9 @@ export const useRealtimeChat = () => {
 			const current = useChatStore.getState().selectedChat;
 			if (!current || current.id !== selectedChat?.id) return;
 
-			const refreshed = chats.find((chat) => chat.id === current.id);
+			const refreshed = chats.find((chat) =>
+				chatMatchesConversation(chat, current.id),
+			);
 			if (refreshed) {
 				useChatStore.setState({ selectedChat: refreshed });
 			} else if (existedBefore) {
@@ -209,40 +263,62 @@ export const useRealtimeChat = () => {
 			const senderId =
 				typeof message.senderId === "string"
 					? message.senderId
-					: (message.senderId as { _id: string })._id;
+					: message.senderId?._id;
 			const isOwnMessage = senderId === currentUser?._id;
 
 			const chats = queryClient.getQueryData<Chat[]>(chatKeys.chats) ?? [];
-			const existingChat = chats.find((c) =>
-				sameConversation(c, message.conversationId),
+			const existingChat = chats.find((chat) =>
+				chatMatchesConversation(chat, message.conversationId),
 			);
+
+			const { activeChatId, selectedChat } = useChatStore.getState();
+			const isActiveChat =
+				isChatOpenForConversation(
+					message.conversationId,
+					selectedChat,
+					activeChatId,
+					chats,
+				) ||
+				Boolean(
+					selectedChat?.type === "direct" &&
+						selectedChat.partnerId &&
+						(!existingChat ||
+							existingChat.partnerId === selectedChat.partnerId) &&
+						(isOwnMessage
+							? message.receiverId === selectedChat.partnerId
+							: senderId === selectedChat.partnerId),
+				);
 
 			if (!existingChat) {
 				// New conversation — refetch chat list (also picks up preview).
 				void queryClient.invalidateQueries({ queryKey: chatKeys.chats });
-				if (!isOwnMessage) playNotificationSound();
-				return;
 			}
-
-			const { activeChatId, selectedChat } = useChatStore.getState();
-			const isActiveChat =
-				selectedChat?.id === message.conversationId ||
-				activeChatId === message.conversationId;
+			if (!isOwnMessage && (!isActiveChat || !isTabVisible())) {
+				playNotificationSound();
+			}
 
 			// Update the conversation cache...
 			applyMessage(message.conversationId, message, isOwnMessage);
 			// ...and a pending contact-start chat keyed by the partner/user id.
-			if (activeChatId && activeChatId !== message.conversationId) {
+			const partnerKey = resolveDirectPartnerId(
+				message,
+				currentUser?._id,
+				chats,
+				message.conversationId,
+			);
+			if (
+				activeChatId &&
+				activeChatId !== message.conversationId &&
+				activeChatId === partnerKey
+			) {
 				applyMessage(activeChatId, message, isOwnMessage);
 			}
 
-			if (isActiveChat && !isOwnMessage) {
-				playNotificationSound();
-			}
+			if (!existingChat) return;
 
 			patchChats((current) =>
 				current.map((chat) =>
-					sameConversation(chat, message.conversationId)
+					chatMatchesConversation(chat, message.conversationId)
 						? {
 								...chat,
 								message: message.image ? "📷 Image" : message.text || "",
@@ -251,24 +327,46 @@ export const useRealtimeChat = () => {
 									minute: "2-digit",
 								}),
 								lastUpdatedTimestamp: Date.now(),
+								typing: false,
+								typingUser: undefined,
 							}
 						: chat,
 				),
 			);
 		};
 
+		let hasConnectedOnce = socket.connected;
+		const handleReconnect = () => {
+			if (!hasConnectedOnce) {
+				hasConnectedOnce = true;
+				return;
+			}
+			// Reconcile anything missed while the socket was down.
+			void queryClient.invalidateQueries({ queryKey: chatKeys.chats });
+			const activeChatId = useChatStore.getState().activeChatId;
+			if (activeChatId) {
+				void queryClient.invalidateQueries({
+					queryKey: chatKeys.messages(activeChatId),
+				});
+			}
+		};
+
+		socket.on("connect", handleReconnect);
 		socket.on("typing:update", handleTyping);
 		socket.on("unreadUpdate", handleUnreadUpdate);
 		socket.on("messagesRead", handleMessagesRead);
 		socket.on("messageDeleted", handleMessageDeleted);
+		socket.on("messageEdited", handleMessageEdited);
 		socket.on("chatsChanged", handleChatsChanged);
 		socket.on("newMessage", handleNewMessage);
 
 		return () => {
+			socket.off("connect", handleReconnect);
 			socket.off("typing:update", handleTyping);
 			socket.off("unreadUpdate", handleUnreadUpdate);
 			socket.off("messagesRead", handleMessagesRead);
 			socket.off("messageDeleted", handleMessageDeleted);
+			socket.off("messageEdited", handleMessageEdited);
 			socket.off("chatsChanged", handleChatsChanged);
 			socket.off("newMessage", handleNewMessage);
 		};

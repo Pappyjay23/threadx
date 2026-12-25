@@ -160,6 +160,7 @@ describe("Socket.IO gateway", () => {
 
 		// Sending a message over HTTP pushes newMessage to Bob's socket.
 		const incoming = waitForEvent<{
+			_id: string;
 			text: string;
 			conversationId: string;
 			senderId: { firstName: string };
@@ -175,6 +176,24 @@ describe("Socket.IO gateway", () => {
 			text: "Live hello",
 			conversationId,
 			senderId: { firstName: "Alice" },
+		});
+
+		// Editing a message broadcasts messageEdited to participants.
+		const editedEvent = waitForEvent<{
+			messageId: string;
+			conversationId: string;
+			text: string;
+			editedAt: string;
+		}>(bobSocket, "messageEdited");
+		const edited = await request(app)
+			.patch(`/api/messages/${message._id}`)
+			.set("Authorization", alice.auth)
+			.send({ text: "Live hello (edited)" });
+		expect(edited.status).toBe(200);
+		expect(await editedEvent).toMatchObject({
+			messageId: message._id,
+			conversationId,
+			text: "Live hello (edited)",
 		});
 
 		// Disconnecting Alice updates Bob's presence list.

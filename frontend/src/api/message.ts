@@ -43,6 +43,13 @@ export const messageApi = {
 		return response.data.data;
 	},
 
+	editMessage: async (messageId: string, text: string) => {
+		const response = await axiosInstance.patch(`/messages/${messageId}`, {
+			text,
+		});
+		return response.data.data;
+	},
+
 	deleteMessage: async (messageId: string) => {
 		await axiosInstance.delete(`/messages/${messageId}`);
 	},

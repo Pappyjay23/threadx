@@ -28,6 +28,9 @@ const messageSchema = new mongoose.Schema(
     image: {
       type: String,
     },
+    editedAt: {
+      type: Date,
+    },
   },
   { timestamps: true }
 );

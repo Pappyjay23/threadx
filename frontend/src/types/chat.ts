@@ -47,6 +47,7 @@ export type Message = {
 	image?: string;
 	/** Echoed on socket events for optimistic reconciliation (never persisted). */
 	tempId?: string | null;
+	editedAt?: string;
 	createdAt: string;
 	updatedAt: string;
 };

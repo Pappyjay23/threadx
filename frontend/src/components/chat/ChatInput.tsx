@@ -79,7 +79,38 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 		end: number;
 	} | null>(null);
 	const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const typingChatIdRef = useRef<string | null>(null);
 	const [isLocalTyping, setIsLocalTyping] = useState(false);
+
+	// Stop typing and clear the draft when switching chats so a reply/draft or
+	// typing timeout from the previous conversation never leaks into the next.
+	useEffect(() => {
+		return () => {
+			if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+			const socket = useAuthStore.getState().socket;
+			if (typingChatIdRef.current && socket) {
+				socket.emit("typing:stop", {
+					conversationId: typingChatIdRef.current,
+				});
+			}
+			typingChatIdRef.current = null;
+			setIsLocalTyping(false);
+		};
+	}, [activeChatId]);
+
+	useEffect(() => {
+		setText("");
+		setShowPicker(false);
+		setIsPreviewMode(false);
+		setToolbarPosition(null);
+		setSavedSelection(null);
+		setImageFile(null);
+		setImagePreview((previous) => {
+			if (previous) URL.revokeObjectURL(previous);
+			return null;
+		});
+		if (fileInputRef.current) fileInputRef.current.value = "";
+	}, [activeChatId]);
 
 	useEffect(() => {
 		if (!text) setIsPreviewMode(false);
@@ -104,11 +135,13 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 
 	const sendMessage = () => {
 		if (!text.trim() && !imageFile) return;
-		
+
 		const socket = useAuthStore.getState().socket;
-		if (socket && activeChatId && isLocalTyping) {
-			socket.emit("typing:stop", { conversationId: activeChatId });
+		const typingChatId = typingChatIdRef.current ?? activeChatId;
+		if (socket && typingChatId && isLocalTyping) {
+			socket.emit("typing:stop", { conversationId: typingChatId });
 			setIsLocalTyping(false);
+			typingChatIdRef.current = null;
 			if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 		}
 
@@ -128,10 +161,17 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 	};
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-		if (e.key === "Enter" && !e.shiftKey) {
-			e.preventDefault();
-			sendMessage();
-		}
+		if (e.key !== "Enter" || e.shiftKey) return;
+		// Let IME composition finish and keep Enter as newline on touch
+		// keyboards (mobile users send with the send button).
+		if (e.nativeEvent.isComposing) return;
+		const touchPointer =
+			typeof window !== "undefined" &&
+			typeof window.matchMedia === "function" &&
+			window.matchMedia("(pointer: coarse)").matches;
+		if (touchPointer) return;
+		e.preventDefault();
+		sendMessage();
 	};
 
 	const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -233,14 +273,19 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 
 		if (!isLocalTyping) {
 			setIsLocalTyping(true);
+			typingChatIdRef.current = activeChatId;
 			socket.emit("typing:start", { conversationId: activeChatId });
 		}
 
 		if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 
+		const typingChatId = activeChatId;
 		typingTimeoutRef.current = setTimeout(() => {
-			socket.emit("typing:stop", { conversationId: activeChatId });
-			setIsLocalTyping(false);
+			if (typingChatIdRef.current === typingChatId) {
+				socket.emit("typing:stop", { conversationId: typingChatId });
+				typingChatIdRef.current = null;
+				setIsLocalTyping(false);
+			}
 		}, 3000);
 	};
 
@@ -253,7 +298,7 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 			{replyingTo && (
 				<div className='w-full md:w-[90%] mx-auto mb-2 flex items-center gap-3 bg-secondary/50 border-l-4 border-primary p-2 rounded animate-slide-up relative'>
 					<div className='flex-1 min-w-0'>
-						<p className='text-[10px] font-bold text-primary'>
+						<p className='text-[10px] font-bold text-primary truncate'>
 							Replying to {typeof replyingTo.senderId === "object" 
 								? (replyingTo.senderId as PopulatedSender).firstName 
 								: "User"}

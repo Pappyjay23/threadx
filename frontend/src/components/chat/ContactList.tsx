@@ -1,4 +1,5 @@
 import {
+	useChatsQuery,
 	useContactsQuery,
 	useDebouncedValue,
 } from "@/hooks/useChatQueries";
@@ -25,6 +26,7 @@ const ContactList = ({ onSelectChat }: ContactListProps) => {
 
 	const { onlineUsers } = useAuthStore();
 	const setSelectedChat = useChatStore((state) => state.setSelectedChat);
+	const { data: chats = [] } = useChatsQuery();
 	const {
 		contacts,
 		isLoading: isContactsLoading,
@@ -54,8 +56,12 @@ const ContactList = ({ onSelectChat }: ContactListProps) => {
 	}, [contactsHasMore, isLoadingMoreContacts, fetchNextPage]);
 
 	const handleContactClick = (contact: (typeof contacts)[0]) => {
-		const chat: Chat = {
+		const existingChat = chats.find(
+			(chat) => chat.type === "direct" && chat.partnerId === contact.id,
+		);
+		const chat: Chat = existingChat ?? {
 			id: contact.id,
+			partnerId: contact.id,
 			type: "direct",
 			name: contact.name,
 			image: contact.image,
@@ -72,7 +78,7 @@ const ContactList = ({ onSelectChat }: ContactListProps) => {
 		};
 
 		setSelectedChat(chat);
-		onSelectChat(contact.id);
+		onSelectChat(chat.id);
 	};
 
 	return (

@@ -80,6 +80,102 @@ test.describe("live demo workspace", () => {
 		}
 	});
 
+	test("incoming messages raise the recipient's unread badge until they open the chat", async ({
+		browser,
+	}) => {
+		test.slow();
+		const demoContext = await browser.newContext();
+		const adaContext = await browser.newContext();
+
+		try {
+			const demoPage = await demoContext.newPage();
+			const adaPage = await adaContext.newPage();
+			await startDemo(demoPage);
+
+			const adaLiveRow = demoPage.getByRole("button", {
+				name: "Open chat with Ada Mensah",
+			});
+			await expect(adaLiveRow).toBeVisible();
+			const badge = adaLiveRow.locator('[aria-label*="unread message"]');
+			const initialLabel =
+				(await badge.count()) > 0
+					? await badge.first().getAttribute("aria-label")
+					: null;
+			const initialCount = Number(initialLabel?.match(/\d+/)?.[0] ?? "0");
+
+			await loginWithEmail(adaPage, PERSONA_ACCOUNTS.ada);
+			await adaPage.getByText("Demo User", { exact: true }).click();
+			await expect(composer(adaPage)).toBeVisible();
+
+			const unreadMessage = `Unread ping ${Date.now()}`;
+			await sendChatMessage(adaPage, unreadMessage);
+
+			await expect(adaLiveRow).toContainText(unreadMessage);
+			const nextCount = initialCount + 1;
+			await expect(badge).toHaveAttribute(
+				"aria-label",
+				`${nextCount} unread ${nextCount === 1 ? "message" : "messages"}`,
+				{ timeout: 20_000 },
+			);
+
+			// Opening the conversation while visible marks it read and clears the badge.
+			await adaLiveRow.click();
+			await expect(messageBubble(demoPage, unreadMessage)).toBeVisible();
+			await expect(adaLiveRow.locator('[aria-label*="unread message"]')).toHaveCount(0, {
+				timeout: 20_000,
+			});
+		} finally {
+			await Promise.allSettled([demoContext.close(), adaContext.close()]);
+		}
+	});
+
+	test("mobile viewport uses a bottom action sheet to edit a sent message", async ({
+		browser,
+	}) => {
+		const context = await browser.newContext({
+			viewport: { width: 390, height: 844 },
+			hasTouch: true,
+			isMobile: true,
+		});
+		const page = await context.newPage();
+
+		try {
+			await startDemo(page);
+			await page.getByText("Ada Mensah", { exact: true }).first().click();
+			await expect(composer(page)).toBeVisible();
+
+			const original = `Mobile edit ${Date.now()}`;
+			await composer(page).fill(original);
+			await page.getByRole("button", { name: "Send message" }).click();
+			await expect(messageBubble(page, original)).toBeVisible();
+
+			const bubbleRow = page
+				.locator("[id^='msg-']")
+				.filter({ hasText: original });
+			// Wait for the temp optimistic id to be replaced by the server document
+			// so the bubble is not remounted while its action sheet is opening.
+			await expect(bubbleRow).toHaveAttribute("id", /^msg-[0-9a-f]{24}$/);
+			await bubbleRow
+				.getByRole("button", { name: "Message options" })
+				.click();
+
+			const sheet = page.getByRole("dialog", { name: "Message actions" });
+			await expect(sheet).toBeVisible();
+			await sheet.getByRole("button", { name: "Edit" }).click();
+
+			const editor = page.getByLabel("Edit message");
+			await expect(editor).toHaveValue(original);
+			const updated = `${original} edited`;
+			await editor.fill(updated);
+			await page.getByRole("button", { name: "Save" }).click();
+
+			await expect(messageBubble(page, updated)).toBeVisible();
+			await expect(page.getByText("(edited)").last()).toBeVisible();
+		} finally {
+			await context.close();
+		}
+	});
+
 	test("exiting the demo signs out and returns to the landing page", async ({
 		page,
 	}) => {

@@ -2,6 +2,7 @@ import express from "express";
 import { apiAj } from "../config/arcjet.config.js";
 import {
 	deleteMessage,
+	editMessage,
 	getChats,
 	getContacts,
 	getMessagesByUserId,
@@ -45,6 +46,7 @@ router.post("/groups/:id/remove", removeMember);
 router.post("/groups/:id/leave", leaveGroup);
 
 // Message routes
+router.patch("/:messageId", editMessage);
 router.delete("/:messageId", deleteMessage);
 router.get("/:id", getMessagesByUserId);
 router.post("/:id", sendMessage);

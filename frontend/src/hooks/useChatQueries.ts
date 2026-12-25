@@ -8,10 +8,12 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { messageApi } from "@/api/message";
+import { getErrorStatus } from "@/config/axios";
 import { useAuthStore } from "@/store/useAuthStore";
 import useChatStore from "@/store/useChatStore";
 import type { ErrorResponse } from "@/types/auth";
 import type { Chat, Contact, Message } from "@/types/chat";
+import { chatMatchesConversation } from "@/utils/chat";
 import { uploadImageToCloudinary } from "@/utils/cloudinaryUpload";
 
 export const chatKeys = {
@@ -108,9 +110,16 @@ const fetchMessagesPage = async (
 			cursor,
 		)) as MessagesPage;
 	} catch (error) {
-		const status = (error as { statusCode?: number })?.statusCode;
-		if (cursor || (status !== 400 && status !== 404)) throw error;
-		return (await messageApi.getMessagesByUserId(chatId)) as MessagesPage;
+		const status = getErrorStatus(error);
+		if (status !== 400 && status !== 404) throw error;
+		// A real conversation id with an invalid cursor is a genuine 400; only
+		// fall back to the contact-start partner-id route on a missing
+		// conversation (404) or an id shape error.
+		if (cursor && status === 400) throw error;
+		return (await messageApi.getMessagesByUserId(
+			chatId,
+			cursor,
+		)) as MessagesPage;
 	}
 };
 
@@ -179,8 +188,7 @@ export const useSendMessage = (chatId: string | undefined) => {
 			replyTo?: Message | null;
 			tempId: string;
 		}) => {
-			const selectedChat = useChatStore.getState().selectedChat;
-			if (!chatId || !selectedChat) throw new Error("No active chat");
+			if (!chatId) throw new Error("No active chat");
 
 			let imageUrl: string | undefined;
 			if (imageFile) {
@@ -196,25 +204,26 @@ export const useSendMessage = (chatId: string | undefined) => {
 				});
 			}
 
-			return (await messageApi.sendMessage(selectedChat.id, {
+			// Use the originating chat id (never live store state) so switching
+			// conversations during an upload cannot redirect the message.
+			return (await messageApi.sendMessage(chatId, {
 				text,
 				image: imageUrl,
-				conversationId: selectedChat.id,
+				conversationId: chatId,
 				replyTo: replyTo?._id,
 				clientId: tempId,
 			})) as Message;
 		},
 		onMutate: async ({ text, imagePreview, replyTo, tempId }) => {
 			const user = useAuthStore.getState().user;
-			const selectedChat = useChatStore.getState().selectedChat;
-			if (!chatId || !user || !selectedChat) return { tempId };
+			if (!chatId || !user) return { tempId };
 
 			useChatStore.getState().setReplyingTo(null);
 			const now = new Date().toISOString();
 			const optimistic: Message = {
 				_id: tempId,
 				senderId: user._id,
-				conversationId: selectedChat.id,
+				conversationId: chatId,
 				replyTo: replyTo || undefined,
 				text,
 				image: imagePreview ?? undefined,
@@ -251,41 +260,76 @@ export const useSendMessage = (chatId: string | undefined) => {
 							: old,
 				);
 			}
+			if (variables.imagePreview) {
+				URL.revokeObjectURL(variables.imagePreview);
+			}
 			toastError(error, "Failed to send message");
 		},
 		onSuccess: (sentMessage, variables) => {
-			const selectedChat = useChatStore.getState().selectedChat;
 			const prevKey = chatId ?? "";
 
-			// First message to a contact: the server created a real conversation.
-			if (
-				sentMessage.conversationId &&
-				selectedChat &&
-				sentMessage.conversationId !== selectedChat.id
-			) {
+			// Contact-start chat: the send used the partner's user id, and the
+			// server returned the real conversation id. Re-key the cache to the
+			// conversation id while preserving any loaded history.
+			if (sentMessage.conversationId && sentMessage.conversationId !== prevKey) {
 				const newId = sentMessage.conversationId;
-				queryClient.setQueryData<MessagesData>(
+				const oldOrigin =
+					queryClient.getQueryData<MessagesData>(chatKeys.messages(prevKey));
+				const existingTarget = queryClient.getQueryData<MessagesData>(
 					chatKeys.messages(newId),
-					(old) => {
-						const base = old ?? emptyMessagesData();
-						const first = base.pages[0] ?? EMPTY_PAGE;
-						if (first.messages.some((m) => m._id === sentMessage._id)) {
-							return base;
-						}
-						const withoutTemp = first.messages.filter(
-							(m) => m._id !== variables.tempId,
-						);
-						return appendToFirstPage(
-							{ ...base, pages: [{ ...first, messages: withoutTemp }, ...base.pages.slice(1)] },
-							sentMessage,
-						);
-					},
 				);
-				useChatStore.setState({
-					activeChatId: newId,
-					selectedChat: { ...selectedChat, id: newId },
+				const originMessages =
+					oldOrigin?.pages.flatMap((page) => page.messages) ?? [];
+				const originHasHistory = originMessages.some(
+					(message) => message._id !== variables.tempId,
+				);
+				// Prefer the history the sender was actually viewing, unless it only
+				// contains the optimistic bubble — then keep a pre-existing target
+				// cache instead of overwriting its history with an empty page.
+				const source = originHasHistory
+					? oldOrigin!
+					: (existingTarget ?? oldOrigin ?? emptyMessagesData());
+				const mergedPages = source.pages.map((page, index) => {
+					if (index !== 0) return page;
+					const hasTemp = page.messages.some(
+						(m) => m._id === variables.tempId,
+					);
+					if (hasTemp) {
+						return {
+							...page,
+							messages: page.messages.map((m) =>
+								m._id === variables.tempId ? sentMessage : m,
+							),
+						};
+					}
+					if (page.messages.some((m) => m._id === sentMessage._id)) {
+						return page;
+					}
+					return { ...page, messages: [...page.messages, sentMessage] };
 				});
-				queryClient.removeQueries({ queryKey: chatKeys.messages(prevKey) });
+				queryClient.setQueryData<MessagesData>(chatKeys.messages(newId), {
+					...source,
+					pages: mergedPages,
+				});
+
+				const state = useChatStore.getState();
+				const isStillViewingOrigin =
+					state.activeChatId === prevKey ||
+					state.selectedChat?.id === prevKey ||
+					state.selectedChat?.partnerId === prevKey;
+				if (isStillViewingOrigin && state.selectedChat) {
+					useChatStore.setState({
+						activeChatId: newId,
+						selectedChat: {
+							...state.selectedChat,
+							id: newId,
+							partnerId: state.selectedChat.partnerId ?? prevKey,
+						},
+					});
+				}
+				if (prevKey) {
+					queryClient.removeQueries({ queryKey: chatKeys.messages(prevKey) });
+				}
 			} else {
 				queryClient.setQueryData<MessagesData>(
 					chatKeys.messages(prevKey),
@@ -365,6 +409,68 @@ export const useDeleteMessage = () => {
 	});
 };
 
+export const useEditMessage = () => {
+	const queryClient = useQueryClient();
+
+	return useMutation({
+		mutationFn: ({ messageId, text }: { messageId: string; text: string }) =>
+			messageApi.editMessage(messageId, text) as Promise<Message>,
+		onMutate: async ({ messageId, text }) => {
+			await queryClient.cancelQueries({ queryKey: ["messages"] });
+			const snapshots = queryClient
+				.getQueryCache()
+				.findAll({ queryKey: ["messages"] })
+				.map((query) => ({
+					queryKey: query.queryKey,
+					data: query.state.data as MessagesData | undefined,
+				}));
+			const editedAt = new Date().toISOString();
+			queryClient.setQueriesData<MessagesData>(
+				{ queryKey: ["messages"] },
+				(old) =>
+					old
+						? {
+								...old,
+								pages: old.pages.map((page) => ({
+									...page,
+									messages: page.messages.map((m) =>
+										m._id === messageId ? { ...m, text, editedAt } : m,
+									),
+								})),
+							}
+						: old,
+			);
+			return { snapshots };
+		},
+		onError: (error, _variables, context) => {
+			for (const snapshot of context?.snapshots ?? []) {
+				if (snapshot.data !== undefined) {
+					queryClient.setQueryData(snapshot.queryKey, snapshot.data);
+				}
+			}
+			toastError(error, "Failed to edit message");
+		},
+		onSuccess: (updated) => {
+			queryClient.setQueriesData<MessagesData>(
+				{ queryKey: ["messages"] },
+				(old) =>
+					old
+						? {
+								...old,
+								pages: old.pages.map((page) => ({
+									...page,
+									messages: page.messages.map((m) =>
+										m._id === updated._id ? updated : m,
+									),
+								})),
+							}
+						: old,
+			);
+			void queryClient.invalidateQueries({ queryKey: chatKeys.chats });
+		},
+	});
+};
+
 export const useMarkAsRead = () => {
 	const queryClient = useQueryClient();
 
@@ -379,9 +485,13 @@ export const useMarkAsRead = () => {
 				),
 			);
 		},
-		// Marking read is best-effort (e.g. a pending contact-start chat has no
-		// conversation id yet, so the server call can 400/404 harmlessly).
-		onError: () => {},
+		// A pending contact-start chat with no conversation yet can legitimately
+		// 400/404; surface every other failure instead of hiding it.
+		onError: (error) => {
+			const status = getErrorStatus(error);
+			if (status === 400 || status === 404) return;
+			toastError(error, "Failed to mark messages as read");
+		},
 	});
 };
 
@@ -468,7 +578,7 @@ const useExitConversation = () => {
 		const state = useChatStore.getState();
 		const matches =
 			state.activeChatId === conversationId ||
-			state.selectedChat?.id === conversationId;
+			chatMatchesConversation(state.selectedChat, conversationId);
 		if (matches) {
 			useChatStore.setState({
 				activeChatId: undefined,

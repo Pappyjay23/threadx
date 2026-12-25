@@ -20,7 +20,13 @@ type ChatUiState = {
 
 const useChatStore = create<ChatUiState>((set, get) => ({
 	activeChatId: undefined,
-	setActiveChatId: (activeChatId) => set({ activeChatId }),
+	setActiveChatId: (activeChatId) =>
+		set((state) => ({
+			activeChatId,
+			// A reply target belongs to the conversation it was picked in.
+			replyingTo:
+				state.activeChatId === activeChatId ? state.replyingTo : null,
+		})),
 	selectedChat: null,
 	setSelectedChat: (selectedChat) => set({ selectedChat }),
 	replyingTo: null,

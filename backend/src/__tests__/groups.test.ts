@@ -135,6 +135,48 @@ describe("group chats", () => {
 		expect(await Conversation.findById(groupId)).toBeNull();
 	});
 
+	it("does not count historical group messages as unread for newly added members after a delete", async () => {
+		const alice = await createTestUser({ email: "alice@example.com" });
+		const bob = await createTestUser({ email: "bob@example.com" });
+		const carol = await createTestUser({ email: "carol@example.com" });
+
+		const created = await createGroup(alice, [bob], "History");
+		const groupId = created.body.data._id as string;
+
+		const send = (text: string) =>
+			request(app)
+				.post(`/api/messages/${groupId}`)
+				.set("Authorization", alice.auth)
+				.send({ conversationId: groupId, text });
+
+		expect((await send("Old message before Carol joined")).status).toBe(201);
+		const add = await request(app)
+			.post(`/api/messages/groups/${groupId}/members`)
+			.set("Authorization", alice.auth)
+			.send({ participants: [carol.user._id.toString()] });
+		expect(add.status).toBe(200);
+
+		const newest = await send("Message after Carol joined");
+		expect(newest.status).toBe(201);
+
+		const carolBefore = await request(app)
+			.get("/api/messages/chats")
+			.set("Authorization", carol.auth);
+		expect(carolBefore.body.data[0].unread).toBe(1);
+
+		const deleted = await request(app)
+			.delete(`/api/messages/${newest.body.data._id as string}`)
+			.set("Authorization", alice.auth);
+		expect(deleted.status).toBe(200);
+
+		const carolAfter = await request(app)
+			.get("/api/messages/chats")
+			.set("Authorization", carol.auth);
+		expect(carolAfter.body.data[0].unread).toBe(0);
+		const conversation = await Conversation.findById(groupId);
+		expect(conversation?.lastReadAt?.get(carol.user._id.toString())).toBeTruthy();
+	});
+
 	it("broadcasts group messages to all other participants' unread counts and purges them on delete", async () => {
 		const alice = await createTestUser({ firstName: "Alice", email: "alice@example.com" });
 		const bob = await createTestUser({ firstName: "Bob", email: "bob@example.com" });
