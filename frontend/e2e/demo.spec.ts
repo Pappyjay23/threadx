@@ -241,6 +241,61 @@ test.describe("live demo workspace", () => {
 		}
 	});
 
+	test("demo login stays consistent when an older session check resolves late", async ({
+		browser,
+	}) => {
+		test.slow();
+		const context = await browser.newContext();
+		try {
+			// Establish a valid persona refresh cookie, then close that tab.
+			const firstPage = await context.newPage();
+			await loginWithEmail(firstPage, PERSONA_ACCOUNTS.ada);
+			await firstPage.getByText("Product Launch").first().waitFor();
+			await firstPage.close();
+
+			// Returning visit: delay the old session's /api/user response so it
+			// resolves after the one-click demo login would normally finish.
+			const page = await context.newPage();
+			await page.route("**/api/user", async (route) => {
+				await new Promise((resolve) => setTimeout(resolve, 2500));
+				await route.continue();
+			});
+			await page.goto("/", { waitUntil: "domcontentloaded" });
+			const demoButton = page.getByRole("button", {
+				name: /try the live demo/i,
+			});
+			await expect(demoButton).toBeVisible();
+			await page.waitForRequest((request) =>
+				request.url().endsWith("/api/user"),
+			);
+			await demoButton.click();
+
+			const profileButton = page.locator('button[aria-label="Profile"]');
+			await expect(profileButton).toContainText("DU", { timeout: 20_000 });
+			await expect(profileButton.locator("span.bg-green-500")).toHaveCount(
+				1,
+				{ timeout: 20_000 },
+			);
+
+			await page.getByText("Ada Mensah", { exact: true }).first().click();
+			await expect(composer(page)).toBeVisible();
+
+			const message = `Race regression ${Date.now()}`;
+			await composer(page).fill(message);
+			await composer(page).press("Enter");
+
+			const row = page
+				.locator("[id^='msg-']")
+				.filter({ hasText: message })
+				.last();
+			await expect(row).toHaveAttribute("id", /^msg-[0-9a-f]{24}$/);
+			await expect(row).toHaveClass(/justify-end/);
+			await expect(messageBubble(page, message)).toBeVisible();
+		} finally {
+			await context.close();
+		}
+	});
+
 	test("exiting the demo signs out and returns to the landing page", async ({
 		page,
 	}) => {

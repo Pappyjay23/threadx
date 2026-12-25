@@ -103,6 +103,35 @@ describe("Socket.IO gateway", () => {
 		expect((badToken as Error).message).toContain("Authentication failed");
 	});
 
+	it("sends the current presence list to a socket joining while the user is already online", async () => {
+		const alice = await createTestUser({ email: "alice@example.com" });
+		const aliceId = alice.user._id.toString();
+
+		// First socket brings Alice online and receives the broadcast list.
+		await connectSocket({ token: alice.token });
+
+		// A second tab connects before the online list is attached so it cannot
+		// miss the direct getOnlineUsers emit from the server.
+		const secondTab = createClient(url, {
+			auth: { token: alice.token },
+			transports: ["websocket"],
+			reconnection: false,
+			forceNew: true,
+		});
+		openSockets.push(secondTab);
+		const initialPresence = waitForEvent<string[]>(
+			secondTab,
+			"getOnlineUsers",
+		);
+		await new Promise<void>((resolve, reject) => {
+			secondTab.once("connect", () => resolve());
+			secondTab.once("connect_error", (error) => reject(error));
+		});
+
+		const online = await initialPresence;
+		expect(online).toContain(aliceId);
+	});
+
 	it("tracks presence, typing indicators and live message delivery", async () => {
 		const alice = await createTestUser({
 			firstName: "Alice",
