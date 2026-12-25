@@ -93,7 +93,7 @@ const DashboardPage = () => {
 
 					{/* ── Right column: chat area ── */}
 					<div
-						className={`flex-1 min-h-0 w-full border border-primary/10 rounded-[20px] overflow-hidden ${
+						className={`flex-1 min-w-0 min-h-0 w-full border border-primary/10 rounded-[20px] overflow-hidden ${
 							!activeChatId ? "hidden md:flex" : "flex"
 						}`}>
 						<ChatActiveArea

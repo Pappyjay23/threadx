@@ -176,6 +176,71 @@ test.describe("live demo workspace", () => {
 		}
 	});
 
+	test("long reply targets keep chat and cancel controls inside a mobile viewport", async ({
+		browser,
+	}) => {
+		const context = await browser.newContext({
+			viewport: { width: 390, height: 844 },
+			hasTouch: true,
+			isMobile: true,
+		});
+		const page = await context.newPage();
+
+		try {
+			await startDemo(page);
+			await page.getByText("Ada Mensah", { exact: true }).first().click();
+			await expect(composer(page)).toBeVisible();
+
+			const longMessage = `Reply target ${"very long words ".repeat(40)}`.trim();
+			await composer(page).fill(longMessage);
+			await page.getByRole("button", { name: "Send message" }).click();
+
+			const bubbleRow = page
+				.locator("[id^='msg-']")
+				.filter({ hasText: "Reply target" })
+				.last();
+			await expect(bubbleRow).toHaveAttribute("id", /^msg-[0-9a-f]{24}$/);
+			await bubbleRow
+				.getByRole("button", { name: "Message options" })
+				.click();
+			const sheet = page.getByRole("dialog", { name: "Message actions" });
+			await expect(sheet).toBeVisible();
+			await sheet.getByRole("button", { name: "Reply", exact: true }).click();
+
+			const cancelReply = page.getByRole("button", { name: "Cancel reply" });
+			const closeChat = page.getByRole("button", {
+				name: "Close conversation",
+			});
+			await expect(cancelReply).toBeVisible();
+			await expect(cancelReply).toBeInViewport();
+			await expect(closeChat).toBeInViewport();
+
+			const viewport = page.viewportSize();
+			expect(viewport).not.toBeNull();
+			const viewportWidth = viewport!.width;
+			const [rootBox, bannerBox, cancelBox, closeBox] = await Promise.all([
+				page.locator("form").locator("xpath=..").boundingBox(),
+				cancelReply.locator("xpath=..").boundingBox(),
+				cancelReply.boundingBox(),
+				closeChat.boundingBox(),
+			]);
+
+			for (const box of [rootBox, bannerBox, cancelBox, closeBox]) {
+				expect(box).not.toBeNull();
+			}
+			expect(rootBox!.x).toBeGreaterThanOrEqual(0);
+			expect(rootBox!.x + rootBox!.width).toBeLessThanOrEqual(viewportWidth);
+			expect(closeBox!.x).toBeGreaterThanOrEqual(0);
+			expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(viewportWidth);
+			expect(cancelBox!.x).toBeGreaterThanOrEqual(0);
+			expect(cancelBox!.x + cancelBox!.width).toBeLessThanOrEqual(viewportWidth);
+			expect(bannerBox!.x).toBeGreaterThanOrEqual(0);
+			expect(bannerBox!.x + bannerBox!.width).toBeLessThanOrEqual(viewportWidth);
+		} finally {
+			await context.close();
+		}
+	});
+
 	test("exiting the demo signs out and returns to the landing page", async ({
 		page,
 	}) => {

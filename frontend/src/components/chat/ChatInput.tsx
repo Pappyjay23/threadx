@@ -294,9 +294,9 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 	return (
 		<form
 			onSubmit={handleSubmit}
-			className='p-3 bg-background-noise border-t border-primary/10'>
+			className='w-full min-w-0 p-3 bg-background-noise border-t border-primary/10'>
 			{replyingTo && (
-				<div className='w-full md:w-[90%] mx-auto mb-2 flex items-center gap-3 bg-secondary/50 border-l-4 border-primary p-2 rounded animate-slide-up relative'>
+				<div className='w-full min-w-0 md:w-[90%] mx-auto mb-2 flex items-center gap-3 bg-secondary/50 border-l-4 border-primary p-2 rounded animate-slide-up relative'>
 					<div className='flex-1 min-w-0'>
 						<p className='text-[10px] font-bold text-primary truncate'>
 							Replying to {typeof replyingTo.senderId === "object" 
@@ -311,7 +311,7 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 						type='button'
 						aria-label='Cancel reply'
 						onClick={() => setReplyingTo(null)}
-						className='text-foreground/40 hover:text-white transition-colors cursor-pointer p-1'>
+						className='shrink-0 text-foreground/40 hover:text-white transition-colors cursor-pointer p-1'>
 						<IoCloseOutline className='text-lg' />
 					</button>
 				</div>
@@ -371,7 +371,7 @@ const ChatInput = ({ onSendMessage }: ChatInputProps) => {
 					<BsEmojiSmileFill className='text-base text-primary' />
 				</button>
 
-				<div className='relative flex-1'>
+				<div className='relative flex-1 min-w-0'>
 					{isPreviewMode ? (
 						<div className='w-full max-w-lg border border-primary/40 rounded-xl px-4 py-2.5 text-xs min-h-10 max-h-30 overflow-y-auto bg-transparent'>
 							<ReactMarkdown components={previewComponents}>

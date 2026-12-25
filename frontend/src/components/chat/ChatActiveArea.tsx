@@ -410,12 +410,12 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 	}
 
 	return (
-		<div className='flex-1 flex-col bg-workspace-noise h-full relative flex z-20'>
+		<div className='flex-1 min-w-0 flex-col bg-workspace-noise h-full relative flex z-20 overflow-hidden'>
 			<div className='border-b border-primary/10 backdrop-blur-md'>
 				<div className='p-4 flex items-center justify-between gap-3'>
 					<button
 						type='button'
-						className='flex items-center gap-3 cursor-pointer group shrink-0 text-left'
+						className='flex items-center gap-3 cursor-pointer group min-w-0 flex-1 text-left'
 						aria-label='Open conversation details'
 						onClick={() => setShowProfile(true)}>
 						<PresenceAvatar
@@ -424,8 +424,8 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 							src={selectedChat?.image}
 							name={selectedChat?.name}
 						/>
-						<div>
-							<p className='text-sm font-semibold text-white/90 group-hover:text-primary/90 transition-colors duration-300 mb-1 capitalize'>
+						<div className='min-w-0'>
+							<p className='text-sm font-semibold text-white/90 group-hover:text-primary/90 transition-colors duration-300 mb-1 capitalize truncate'>
 								{selectedChat?.name ??
 									(isDirect ? "ThreadX User" : "ThreadX Group")}
 							</p>
@@ -450,7 +450,7 @@ const ChatActiveArea = ({ chatId, onCloseChat }: ChatActiveAreaProps) => {
 						</div>
 					</button>
 
-					<div className='flex items-center gap-1 md:gap-2'>
+					<div className='flex items-center gap-1 md:gap-2 shrink-0'>
 						<button
 							type='button'
 							aria-label='Search messages'
