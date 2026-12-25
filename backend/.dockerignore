@@ -4,6 +4,7 @@ npm-debug.log
 .env.*
 dist
 coverage
+email-previews
 .git
 .gitignore
 README.md

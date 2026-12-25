@@ -10,6 +10,7 @@
     "start": "cross-env NODE_ENV=production node dist/server.js",
     "start:e2e": "tsx src/scripts/e2e-server.ts",
     "seed": "tsx src/scripts/seed.ts",
+    "email:preview": "tsx src/scripts/preview-emails.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
