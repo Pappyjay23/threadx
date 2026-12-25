@@ -25,6 +25,11 @@ describe("email templates", () => {
 		);
 		expect(html).toContain("Plus Jakarta Sans");
 		expect(html).toContain("fonts.googleapis.com/css2?family=Plus+Jakarta+Sans");
+		// Distinct platform fallbacks: Helvetica Neue (Apple) -> Trebuchet MS
+		// (Windows) -> Helvetica -> Roboto (Android).
+		expect(html).toContain(
+			"'Plus Jakarta Sans', 'Helvetica Neue', 'Trebuchet MS', Helvetica, Roboto, Arial, sans-serif",
+		);
 		expect(html).toContain("Real-time conversations, without the noise.");
 		expect(html).toContain("Open your workspace");
 		expect(html).toContain(`href="${CLIENT_URL}"`);

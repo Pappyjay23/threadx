@@ -1,5 +1,9 @@
+// Helvetica Neue is available on Apple devices; Trebuchet MS covers Windows
+// (which lacks Helvetica Neue and aliases Helvetica to Arial); Roboto is
+// Android's system sans. Keep Helvetica after Trebuchet so Windows does not
+// stop at the Helvetica -> Arial substitution.
 const FONT_STACK =
-	"'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+	"'Plus Jakarta Sans', 'Helvetica Neue', 'Trebuchet MS', Helvetica, Roboto, Arial, sans-serif";
 
 const BRAND = {
 	canvas: "#f4f2fb",
