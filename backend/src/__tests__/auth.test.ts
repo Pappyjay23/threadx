@@ -457,13 +457,40 @@ describe("POST /api/auth/google", () => {
 			authProvider: "google",
 		});
 		expect(typeof res.body.data.accessToken).toBe("string");
-		expect(getTokenSpy).toHaveBeenCalledWith("valid-one-time-code");
+		expect(getTokenSpy).toHaveBeenCalledWith({
+			code: "valid-one-time-code",
+			redirect_uri: "http://localhost:5173/auth/google/callback",
+		});
 		expect(await User.countDocuments({ email: "new.person@example.com" })).toBe(
 			1,
 		);
 		expect(
 			await RefreshToken.countDocuments({ rotatedAt: { $exists: false } }),
 		).toBe(1);
+	});
+
+	it("uses an allowed browser Origin for the token-exchange redirect_uri", async () => {
+		const getTokenSpy = vi
+			.spyOn(OAuth2Client.prototype, "getToken")
+			.mockRejectedValue(new Error("invalid_grant"));
+
+		await request(app)
+			.post("/api/auth/google")
+			.set("Origin", "http://localhost:5174")
+			.send({ code: "local-dev-code" });
+
+		expect(getTokenSpy).toHaveBeenLastCalledWith({
+			code: "local-dev-code",
+			redirect_uri: "http://localhost:5174/auth/google/callback",
+		});
+
+		const blocked = await request(app)
+			.post("/api/auth/google")
+			.set("Origin", "https://evil.example")
+			.send({ code: "disallowed-origin-code" });
+
+		expect(blocked.status).toBe(403);
+		expect(getTokenSpy).toHaveBeenCalledTimes(1);
 	});
 
 	it("rejects Google accounts whose email is not verified", async () => {

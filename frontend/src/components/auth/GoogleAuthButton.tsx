@@ -1,52 +1,69 @@
-import { useServerStatus } from "@/store/useServerStatus";
-import { useGoogleLogin } from "@react-oauth/google";
-import { useState } from "react";
+import {
+	GOOGLE_OAUTH_STATE_KEY,
+	getGoogleRedirectUri,
+} from "@/config/google";
+import { useGoogleLogin, useGoogleOAuth } from "@react-oauth/google";
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
 
-interface GoogleAuthButtonProps {
-	/** Called with the one-time Google authorization code. Should throw on failure. */
-	onCode: (code: string) => Promise<void>;
-}
+const createOAuthState = () => {
+	if (
+		typeof crypto !== "undefined" &&
+		typeof crypto.randomUUID === "function"
+	) {
+		return crypto.randomUUID();
+	}
+	return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+};
 
 /**
- * Custom-styled Google button. Uses the authorization-code flow: the popup
- * returns a single-use code, which the API exchanges server-side for tokens
- * and verifies the resulting ID token against our client ID.
- * Rendered only when VITE_GOOGLE_CLIENT_ID is configured (and the app is
- * wrapped in GoogleOAuthProvider).
+ * Custom-styled Google button using the authorization-code flow in redirect
+ * mode. No popup is opened, so popup blockers and privacy extensions cannot
+ * break sign-in: the browser navigates to Google, then returns to
+ * `/auth/google/callback` with a single-use code that the API exchanges
+ * server-side.
  */
-const GoogleAuthButton = ({ onCode }: GoogleAuthButtonProps) => {
-	const [isSubmitting, setIsSubmitting] = useState(false);
-	const serverStatus = useServerStatus((state) => state.status);
+const GoogleAuthButton = () => {
+	const { scriptLoadedSuccessfully } = useGoogleOAuth();
+	const [isRedirecting, setIsRedirecting] = useState(false);
+	const redirectState = useMemo(createOAuthState, []);
 
 	const googleLogin = useGoogleLogin({
 		flow: "auth-code",
-		onSuccess: async (codeResponse) => {
-			setIsSubmitting(true);
-			try {
-				await onCode(codeResponse.code);
-			} catch (error) {
-				console.error("Google auth error:", error);
-			} finally {
-				setIsSubmitting(false);
-			}
-		},
-		onError: () => {
-			console.error("Google OAuth error");
-			setIsSubmitting(false);
-		},
+		ux_mode: "redirect",
+		redirect_uri: getGoogleRedirectUri(),
+		state: redirectState,
 	});
 
-	const label = isSubmitting
-		? serverStatus === "ready"
-			? "Signing in..."
-			: "Waking server..."
-		: "Continue with Google";
+	const handleClick = () => {
+		if (isRedirecting) return;
+
+		if (!scriptLoadedSuccessfully) {
+			toast.error("Google sign-in is still loading. Please try again in a moment.");
+			return;
+		}
+
+		try {
+			sessionStorage.setItem(GOOGLE_OAUTH_STATE_KEY, redirectState);
+		} catch {
+			toast.error(
+				"Google sign-in needs browser storage. Please check your browser settings and try again.",
+			);
+			return;
+		}
+
+		setIsRedirecting(true);
+		googleLogin();
+
+		// If navigation did not happen for any reason, allow another attempt.
+		window.setTimeout(() => setIsRedirecting(false), 8_000);
+	};
 
 	return (
 		<button
 			type='button'
-			onClick={() => googleLogin()}
-			disabled={isSubmitting}
+			onClick={handleClick}
+			disabled={isRedirecting}
 			className='w-full flex items-center justify-center gap-3 bg-transparent border border-primary/50 hover:border-[#7556d3]/50 text-zinc-200 hover:text-white text-xs md:text-sm font-medium py-3 px-4 rounded-full transition-all duration-300 cursor-pointer active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed'>
 			<svg className='h-4 w-4' viewBox='0 0 24 24'>
 				<path
@@ -66,7 +83,7 @@ const GoogleAuthButton = ({ onCode }: GoogleAuthButtonProps) => {
 					d='M12 23c3.24 0 5.97-1.08 7.96-2.92l-3.71-2.87a7.03 7.03 0 0 1-10.45-3.71l-3.87 3A11.97 11.97 0 0 0 12 23z'
 				/>
 			</svg>
-			{label}
+			{isRedirecting ? "Redirecting to Google..." : "Continue with Google"}
 		</button>
 	);
 };
