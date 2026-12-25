@@ -4,8 +4,10 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
 /**
- * Generates the 1200×630 Open Graph / Twitter card image from the brand logo
- * and the seeded Product Launch chat screenshot.
+ * Generates the 1200×630 Open Graph / Twitter card JPEG from the brand logo
+ * and the seeded Product Launch chat screenshot. JPEG keeps the card well
+ * under WhatsApp/social file-size limits (the legacy og-image.png stays in
+ * public/ for any previously cached HTML that still references it).
  *
  * Run with: cd frontend && npm run og:image
  */
@@ -20,7 +22,7 @@ const screenshotBuffer = fs.readFileSync(
 const logoUri = `data:image/png;base64,${logoBuffer.toString("base64")}`;
 const screenshotUri = `data:image/png;base64,${screenshotBuffer.toString("base64")}`;
 
-const outputPath = path.join(frontendDir, "public", "og-image.png");
+const outputPath = path.join(frontendDir, "public", "og-image.jpg");
 
 const html = `<!DOCTYPE html>
 <html lang="en">
@@ -280,12 +282,12 @@ try {
 		page.waitForTimeout(5_000),
 	]);
 	await page.waitForTimeout(300);
-	await page.screenshot({ path: outputPath, type: "png" });
+	await page.screenshot({ path: outputPath, type: "jpeg", quality: 90 });
 } finally {
 	await browser.close();
 }
 
 const { size } = fs.statSync(outputPath);
 console.log(
-	`Wrote ${outputPath} (1200×630, ${Math.round(size / 1024)} KiB)`,
+	`Wrote ${outputPath} (1200×630 JPEG, ${Math.round(size / 1024)} KiB)`,
 );
