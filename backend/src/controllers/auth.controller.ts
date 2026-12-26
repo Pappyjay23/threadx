@@ -42,6 +42,7 @@ import {
 	destroyCloudinaryAsset,
 	isCloudinaryUrlForFolder,
 } from "../utils/cloudinary.utils.js";
+import { resetDemoWorkspaceIfAlone } from "../utils/demoReset.utils.js";
 
 const googleClient = new OAuth2Client(
 	ENV.GOOGLE_CLIENT_ID,
@@ -190,6 +191,15 @@ export const login = async (req: AuthRequest, res: Response) => {
 
 		if (!isPasswordValid) {
 			return sendErrorResponse(res, 401, "Invalid email or password");
+		}
+
+		if (user.isDemo) {
+			try {
+				await resetDemoWorkspaceIfAlone();
+			} catch (error) {
+				// A reset failure must never block signing into the demo.
+				logger.error({ err: error }, "Demo reset check failed");
+			}
 		}
 
 		const accessToken = await createRefreshTokenSession(

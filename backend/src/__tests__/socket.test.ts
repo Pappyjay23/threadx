@@ -7,6 +7,7 @@ import {
 	expect,
 	it,
 } from "vitest";
+import mongoose from "mongoose";
 import request from "supertest";
 import {
 	io as createClient,
@@ -19,6 +20,7 @@ import {
 	io,
 	server,
 } from "../config/socket.config.js";
+import Conversation from "../models/conversation.model.js";
 import { clearTestDb, connectTestDb, disconnectTestDb } from "../test/db.js";
 import { createTestUser } from "../test/helpers.js";
 
@@ -234,6 +236,38 @@ describe("Socket.IO gateway", () => {
 		const remaining = await presenceAfterDisconnect;
 		expect(remaining).not.toContain(aliceId);
 		expect(remaining).toContain(bobId);
+	});
+
+	it("does not reset the demo workspace when a demo user logs in while another demo socket is online", async () => {
+		const demo = await createTestUser({
+			email: "demo@threadx.app",
+			password: "Password123",
+			isDemo: true,
+		});
+		const ada = await createTestUser({
+			email: "ada@threadx.app",
+			isDemo: true,
+		});
+
+		// Ada keeps a demo socket online while Demo logs in.
+		await connectSocket({ token: ada.token });
+		const leftover = await Conversation.create({
+			type: "direct",
+			participants: [
+				new mongoose.Types.ObjectId(demo.user._id.toString()),
+				new mongoose.Types.ObjectId(ada.user._id.toString()),
+			],
+			hidden: {},
+			lastReadAt: {},
+			unreadCount: {},
+		});
+
+		const login = await request(app).post("/api/auth/login").send({
+			email: "demo@threadx.app",
+			password: "Password123",
+		});
+		expect(login.status).toBe(200);
+		expect(await Conversation.findById(leftover._id)).not.toBeNull();
 	});
 
 	it("delivers to every socket of a multi-tab user and keeps presence until the last socket closes", async () => {
