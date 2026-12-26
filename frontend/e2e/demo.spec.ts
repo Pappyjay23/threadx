@@ -53,12 +53,29 @@ test.describe("live demo workspace", () => {
 			const adaPage = await adaContext.newPage();
 
 			await startDemo(demoPage);
+			await expect(
+				demoPage.locator('button[aria-label="Profile"] span.bg-green-500'),
+			).toHaveCount(1, { timeout: 20_000 });
 			await demoPage.getByText("Ada Mensah", { exact: true }).click();
 			await expect(composer(demoPage)).toBeVisible();
+
+			// A change made before Ada joins must survive her login: demo reset
+			// only runs when no demo user is online.
+			const beforeAda = `Demo before Ada ${Date.now()}`;
+			await sendChatMessage(demoPage, beforeAda);
+			await expect(messageBubble(demoPage, beforeAda)).toBeVisible();
+			const beforeAdaRow = demoPage
+				.locator("[id^='msg-']")
+				.filter({ hasText: beforeAda })
+				.last();
+			await expect(beforeAdaRow).toHaveAttribute("id", /^msg-[0-9a-f]{24}$/);
 
 			await loginWithEmail(adaPage, PERSONA_ACCOUNTS.ada);
 			await adaPage.getByText("Demo User", { exact: true }).click();
 			await expect(composer(adaPage)).toBeVisible();
+			await expect(messageBubble(adaPage, beforeAda)).toBeVisible({
+				timeout: 20_000,
+			});
 
 			// Ada -> Demo arrives in Demo's already-open chat without a reload.
 			const toDemo = `Live ping from Ada ${Date.now()}`;
@@ -291,6 +308,46 @@ test.describe("live demo workspace", () => {
 			await expect(row).toHaveAttribute("id", /^msg-[0-9a-f]{24}$/);
 			await expect(row).toHaveClass(/justify-end/);
 			await expect(messageBubble(page, message)).toBeVisible();
+		} finally {
+			await context.close();
+		}
+	});
+
+	test("demo workspace resets between visits once everyone leaves", async ({
+		browser,
+	}) => {
+		test.slow();
+		const context = await browser.newContext();
+		try {
+			const page = await context.newPage();
+			await startDemo(page);
+			await page.getByText("Ada Mensah", { exact: true }).click();
+			await expect(composer(page)).toBeVisible();
+
+			const leftover = `Leftover from previous demo ${Date.now()}`;
+			await sendChatMessage(page, leftover);
+			const row = page
+				.locator("[id^='msg-']")
+				.filter({ hasText: leftover })
+				.last();
+			await expect(row).toHaveAttribute("id", /^msg-[0-9a-f]{24}$/);
+
+			await page.getByRole("button", { name: /exit demo/i }).click();
+			await expect(page).toHaveURL("/landing");
+			await page.close();
+
+			// A new visitor enters while no demo user is online: the workspace
+			// should be back to the seeded initial state.
+			const nextPage = await context.newPage();
+			await nextPage.goto("/");
+			await nextPage.getByRole("button", { name: /try the live demo/i }).click();
+			await nextPage.getByText("Ada Mensah", { exact: true }).first().waitFor();
+			await nextPage.getByText("Ada Mensah", { exact: true }).first().click();
+			await expect(composer(nextPage)).toBeVisible();
+			await expect(
+				messageBubble(nextPage, /Morning! Did you get a chance/i).first(),
+			).toBeVisible({ timeout: 20_000 });
+			await expect(messageBubble(nextPage, leftover)).toHaveCount(0);
 		} finally {
 			await context.close();
 		}

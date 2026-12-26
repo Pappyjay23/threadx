@@ -45,7 +45,7 @@ describe("DemoBanner", () => {
 
 		expect(screen.getByText(/Live demo/i)).toBeInTheDocument();
 		expect(
-			screen.getAllByText(/resets periodically/i).length,
+			screen.getAllByText(/resets between visits/i).length,
 		).toBeGreaterThan(0);
 
 		await act(async () => {

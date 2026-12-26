@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 
 /**
  * Slim in-app banner shown only for the public demo account.
- * Lets visitors know the workspace is shared and resets automatically,
+ * Lets visitors know the workspace is shared and resets between visits,
  * and gives them a one-click way out of the demo session.
  */
 const DemoBanner = () => {
@@ -25,9 +25,9 @@ const DemoBanner = () => {
 				<span className='font-semibold text-[#c4b5fd]'>Live demo</span>
 				<span className='hidden sm:inline'>
 					{' '}
-					· This shared workspace resets periodically — feel free to explore.
+					· This shared workspace resets between visits — feel free to explore.
 				</span>
-				<span className='sm:hidden'> · Resets periodically.</span>
+				<span className='sm:hidden'> · Resets between visits.</span>
 			</span>
 			<button
 				type='button'
